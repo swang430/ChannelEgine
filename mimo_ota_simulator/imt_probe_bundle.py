@@ -55,6 +55,7 @@ def read_columns(path, *, dynamic=False):
             or meta["polarization"]["txModeOrder"][0] != "+45"
         ):
             raise ValueError("本生成器要求全局角度、单频 CIR 和发射第一极化 +45°")
+        consumed = 0
         result = {}
         for table, names in {
             "CHANNEL": "LINK_ID POLAR JONES_T FADE_L PHASE DELAY AOA ZOA"
@@ -73,6 +74,9 @@ def read_columns(path, *, dynamic=False):
                     if begin != cursor or not begin < end <= column["rowCount"]:
                         raise ValueError(f"{table}.{name} 分片行范围重叠、缺失或越界")
                     cursor = end
+                    consumed += db.getinfo(shard["entry"]).file_size
+                    if consumed > 512 * 1024**2:
+                        raise ValueError("MPDB 所引用的分片累计超过 512 MB")
                     data = db.read(shard["entry"])
                     n = int.from_bytes(data[:8], "little")
                     spec = json.loads(data[8 : 8 + n])["data"]
