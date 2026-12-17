@@ -789,7 +789,7 @@ class ChannelGenerator:
 
         return H_total_normalized
 
-    def export_sos_parameters(self) -> List[dict]:
+    def export_sos_parameters(self, *, include_arrival: bool = False) -> List[dict]:
         """
         导出用于 FPGA SoS (Sum-of-Sinusoids) 模块的参数表。
         
@@ -966,6 +966,8 @@ class ChannelGenerator:
                         sos_params.append({
                             "Cluster_ID": cluster_idx,
                             "Ray_ID": m,
+                            **({"Arrival_Azimuth_deg": aoa_ray, "Arrival_Zenith_deg": zoa_ray}
+                               if include_arrival else {}),
                             "Rx_Ant_ID": rx_idx,
                             "Tx_Ant_ID": tx_idx,
                             "Doppler_Hz": doppler_freq_hz,
