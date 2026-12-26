@@ -168,6 +168,14 @@ Full schema + service-side integration contract: see [`doc/MIMO_First_Integratio
 Enable `ChamberConfig.dual_polarized=True` and set `AntennaArrayConfig.polarization` to `'V'` or `'H'` for each Tx/Rx antenna. The synthesizer applies TR 38.901 §7.3.2 per-cluster 2×2 polarization mixing using the cluster's `xpr_db` and `initial_phases_rad`. Slant ±45° / arbitrary polarization is Phase 7 (deferred). See `docs/api/mimo_ota_simulator.md` §8 for the behavior matrix.
 
 
+### MPDB 两帧交接和全程复核（MPDB-009）
+
+将下节同一次 `track_frames` 调用的相邻两帧传给 `mpdb_evolution.connect_frames(left, right, duration_s=...)`，或用 `mpdb_evolution.iter_evolution(frames, times_s)` 顺序取出全程各段。两个入口均在 `mimo_ota_simulator` 包内。应消费到末尾以核对帧数。对每段每端口调用 `segment.links[tx, rx].sample(elapsed_s)`，传严格升序的段内秒数，可包含两端。数组列由本段 `tracks` 标识，源帧簇号、轨迹号和设备抽头槽号分别使用。
+
+- 以源帧的 H 或接收天线前的 θ、φ 分量为复数锚点。已含载频相位，时变时延只对频偏再施加相位。先积分线性频移，再用三次函数平滑分配终点的最短相角残差，正好半周时取正。输出 `doppler_hz` 包含修正对相位导数的贡献。保留 `residual_rad`，仅 `phase_observed` 为真时两端相角可比较。整周数仍依赖输入频移和时间假设。
+- 轨迹持续时在两端间线性改变时延。单侧出现时暂用该侧的时延和频移。新生分量从终点反推，消失分量从起点正推。以归一化时间 u 的平滑函数 s = 3u² − 2u³ 构造 cos²(πs/2)、sin²(πs/2) 两个功率权重。系数已含生灭包络，不能再乘一次。各端口独立保持源复系数，全程不需要实物探头相位。
+- `compare_ray_tracks` 只在两端都有功率且簇匹配不足时计算。按时延差、三维到达和出发方向的弦长差分别除以给定尺度，取联合欧氏距离不超过 1 的互为唯一最近邻。两端都有类型列时仅同码配对，不对类型 10 去重或猜测成因。输出源行对和匹配功率升降，不据此改写轨迹或波形。匹配功率与数值连续性都不能证明快照间实际传播已验证。
+
 ### 已有簇成员表的多端口离线对照（P1-83）
 
 对每个有成员依据的阵元对调用 `mimo_ota_simulator.joint_cluster_response.reduce_link`，按相同的成员编号归并，同时保留本链路的复系数、时延和角度统计。输入时延为秒、多普勒为 Hz、方位角和天顶角为度。对无成员依据的帧或端口保留缺失。阵元对使用自身接收复系数的功率作权重；OTA 入射场需另外计算。
