@@ -168,6 +168,35 @@ Full schema + service-side integration contract: see [`doc/MIMO_First_Integratio
 Enable `ChamberConfig.dual_polarized=True` and set `AntennaArrayConfig.polarization` to `'V'` or `'H'` for each Tx/Rx antenna. The synthesizer applies TR 38.901 §7.3.2 per-cluster 2×2 polarization mixing using the cluster's `xpr_db` and `initial_phases_rad`. Slant ±45° / arbitrary polarization is Phase 7 (deferred). See `docs/api/mimo_ota_simulator.md` §8 for the behavior matrix.
 
 
+### MPDB 动态传导分配对照（MPDB-016）
+
+对下文的 `plan_conducted` 结果使用同一个至少覆盖 100 MHz 的时间轴。调用方先核实下行原件、成员、时钟、源帧和端口。以下实验仅用端口 H，不使用探头或外部 ASC 调参。四个输出各自贯穿整条路线，禁止按段或带宽选取最有利结果。产品默认入口保持不变。
+
+|候选编号|每行 24 槽的处理|
+|---|---|
+|`fixed_members`|MPDB-014 固定成员的跨帧分配。唯一主基线。|
+|`split_12_12`|两端各至多 12 组。按各口归一化功率联合聚合临近时延，按端口自己的功率重心与频移延伸组时延。已匹配射线的复值平滑转交，生灭只施加一次。|
+|`shared_a`|每段 8 个小区间，共享时延位置，各口独立拟合复系数。等式约束保留载频复数和。连续矩形频带 20 和 100 MHz 分别占 35% 和 65%，正则项 0.001。|
+|`guarded_d`|只读取 A 的位置和系数。相邻行中占比约 1% 以上的强径在 3 ns 内换序时，保留强径，并将让位的弱槽合入最近保留槽。每口每行累计让位功率不超过原抽头功率的 0.5%。不改动横跨源帧边界的两行。|
+
+```python
+from mimo_ota_simulator.mpdb_candidates import iter_trials
+from mimo_ota_simulator.mpdb_trial_metrics import compare_trial
+
+previous = None
+for part in iter_trials(model, block_rows=32):
+    # write_and_read 是调用方的文件适配器。输出 17 位有效数字，读回原始列顺序。
+    actual = write_and_read(part.first_row, part.ports, part.rows)
+    report = compare_trial(part, actual, previous=previous)
+    print(part.index, report["candidates"]["shared_a"]["bands"][100_000_000])
+    previous = part
+```
+
+- `mpdb-conducted-trials/1` 按源区段返回 `rows[候选编号]`，各轴为端口、输出行、设备槽及三列（时延 ns、实部、虚部）。`times_s` 是全局时间，`first_row` 和区段从零计。两端锚点 `anchors` 仅用于同一时刻的连续性核对。每次只需保留前后两段。D 需要在整段内处理冲突，单段四张输出表和参考数组合计超过 256 MiB 时拒绝，时延提议网格跨度最多 1,000,000 ns。分块参数控制逐射线计算，不改变采样率。
+- `reference` 保存未压缩端口频响。两个带宽各取含端点的 41 点，顺序为 20、100 MHz。指定 `dense=True, spectrum_only=True` 可按双倍更新率重新分配并仅计算 −50、0、+50 MHz 三个频偏的参考，供后续谱检查使用。三频点不能代替双带宽评价。
+- `compare_trial` 核对本次写出值与回读数组逐值相同。文件头、文件摘要和真实端口顺序须由调用方独立读取与核实。各口每段用整带误差能量除以参考能量，目标 ≤−20 dB。参考非零且误差为零时线性值 0，分贝值留空。逐点按本行平均参考能量归一，线性差在 ±10⁻¹² 内算持平。分别给出相对固定和 12+12 的改善、持平、退化、无参考点数。D 另列与 A 的差异。端口相位最近秩 P95 目标 ≤5°，低于当点最强口 30 dB 的参考口排除。交界同一时刻相对差目标 ≤10⁻⁸。
+- 零功率参考不能计算比值。整行静默时，额外输出单列并标记超差。无适用参考时返回 `unverified`。抽头按实际非零复数计，零幅单列。相邻行同序时延移动超过 10 ns 的槽位，其两端功率合计超过全部两端功率的 10% 时记为风险，按右端行号去重，包含跨段间隔。此项和重复时延零幅交接都需要设备复核。指标仅作研发分析，不授予正式测试资格。
+
 ### MPDB 动态传导的槽位预算（MPDB-014）
 
 用下节的逐射线参考 `model` 调用 `mimo_ota_simulator.tap_budget.plan_slot_budgets(model, budgets=(24,))`。返回以预算为键的计划。动态传导的离线研发预算为 1 至 24 个槽位。单帧研究入口 `compare_tap_budgets` 保留原有拆分策略和预算范围。
