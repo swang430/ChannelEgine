@@ -4,6 +4,7 @@ import warnings
 
 from .data_models import ChamberConfig, TargetChannelConfig, UniversalChannelProfile
 from .channel_builders import create_builder
+from .probe_mapping import angular_weights, independent_phases, rotate_probes
 from channel_model_38901.simulator import ChannelSimulator
 from channel_model_38901.common.data_models import EngineCluster
 from channel_model_38901.common.geometry import apply_orientation, gcs_to_lcs_angles
@@ -451,52 +452,10 @@ class MIMO_OTA_Simulator:
         num_physical_probes = chamber_config.num_probes
         num_effective_probes = num_physical_probes * 2 if chamber_config.dual_polarized else num_physical_probes
 
-        # P2-7: real azimuths when probe_positions is set, ring-uniform otherwise.
-        if chamber_config.probe_positions is not None:
-            probe_angles_rad = np.deg2rad(
-                np.array([p.azimuth_deg for p in chamber_config.probe_positions])
-            )
-            probe_elev_rad = np.deg2rad(
-                np.array([p.elevation_deg for p in chamber_config.probe_positions])
-            )
-        else:
-            probe_angles_rad = np.linspace(0, 2 * np.pi, num_physical_probes, endpoint=False)
-            probe_elev_rad = np.zeros(num_physical_probes)
-
-        target_angle_rad = np.deg2rad(cluster.aoa_phi)
-        target_as_rad = np.deg2rad(cluster.as_aoa)
-        # 簇仰角 = 90° − zenith (zoa_theta 是 zenith 约定, 90°=水平)
-        target_elev_rad = np.deg2rad(90.0 - cluster.zoa_theta)
-        target_zs_rad = np.deg2rad(cluster.as_zoa)
-
-        # --- ADAPTIVE BROADENING FIX ---
-        # Ensure the Gaussian width is at least a fraction of the probe spacing.
-        # For non-uniform layouts we use 2π/N as the "mean effective spacing" —
-        # OK for sparse/sector approximations; future P3 work may switch to
-        # per-probe nearest-neighbor distance for very irregular layouts.
-        probe_spacing_rad = 2 * np.pi / num_physical_probes
-        min_as_rad = probe_spacing_rad / 1.5  # Sigma approx 2/3 of spacing ensures overlap
-
-        effective_as_rad = max(target_as_rad, min_as_rad)
-        # 仰角 σ 同样下限展宽 (as_zoa=0 时避免除零, 且保证仰角邻近探头有重叠)
-        effective_zs_rad = max(target_zs_rad, min_as_rad)
-        # -------------------------------
-
-        angle_diffs = np.abs(probe_angles_rad - target_angle_rad)
-        angle_diffs = np.minimum(angle_diffs, 2 * np.pi - angle_diffs)
-        elev_diffs = probe_elev_rad - target_elev_rad
-        # 候选按归一化 (az, el) 联合距离选取 (ring+水平簇时退化为方位距离排序)
-        norm_dist_sq = (angle_diffs / effective_as_rad) ** 2 + (elev_diffs / effective_zs_rad) ** 2
-        candidate_indices = np.argsort(norm_dist_sq)[:num_candidate_probes]
-        weights = np.zeros(num_physical_probes)
-
-        for idx in candidate_indices:
-            # 各向异性高斯: exp(-Δaz²/2σ_az² - Δel²/2σ_el²)
-            weights[idx] = np.exp(-0.5 * norm_dist_sq[idx])
-
-        total_weight = np.sum(weights)
-        if total_weight > 1e-9:
-            weights /= total_weight
+        weights = angular_weights(
+            chamber_config, cluster.aoa_phi, cluster.zoa_theta,
+            cluster.as_aoa, cluster.as_zoa, num_candidate_probes,
+        )
         final_weights = np.zeros((num_effective_probes, 1), dtype=float)
         if chamber_config.dual_polarized:
             for i in range(num_physical_probes):
@@ -935,7 +894,7 @@ class MIMO_OTA_Simulator:
                     if det_phase is not None:
                         phi_rnd = float(det_phase)
                     elif use_strict_pfs:
-                        phi_rnd = base_phase + np.random.uniform(-np.pi, np.pi, size=num_effective_probes)
+                        phi_rnd = base_phase + independent_phases(np.random, num_effective_probes, start=-np.pi)
                     else:
                         phi_rnd = base_phase + np.random.uniform(-np.pi, np.pi)
 
@@ -967,7 +926,7 @@ class MIMO_OTA_Simulator:
                     # per-probe (P,) 向量 → [:, None]; ray scalar 与确定性 det_phase
                     # 都是 scalar → 直接广播。det_phase 在 strict_pfs 法下仍是 scalar。
                     if np.ndim(phi_rnd) > 0:
-                        A_ray = W_base * np.exp(1j * phi_rnd)[:, None]
+                        A_ray = rotate_probes(W_base, phi_rnd)
                     else:
                         A_ray = W_base * np.exp(1j * phi_rnd)
                     

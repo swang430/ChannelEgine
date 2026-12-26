@@ -168,6 +168,23 @@ Full schema + service-side integration contract: see [`doc/MIMO_First_Integratio
 Enable `ChamberConfig.dual_polarized=True` and set `AntennaArrayConfig.polarization` to `'V'` or `'H'` for each Tx/Rx antenna. The synthesizer applies TR 38.901 §7.3.2 per-cluster 2×2 polarization mixing using the cluster's `xpr_db` and `initial_phases_rad`. Slant ±45° / arbitrary polarization is Phase 7 (deferred). See `docs/api/mimo_ota_simulator.md` §8 for the behavior matrix.
 
 
+### MPDB 真实射线的统计 PFS 单帧（MPDB-019）
+
+给下节的 `IncidentTarget` 和双极化 `ChamberConfig`，调用
+`mimo_ota_simulator.mpdb_pfs.synthesize_frame(target, chamber, seed=1200)`。
+返回的 `method` 为 `mpdb_strict_pfs/1`。此入口只核对单个源帧，不能逐帧播种拼接动态路线。
+
+- 复用标准模型的三维角度权重和独立初相步骤。逐行保留真实来波，不再按标准簇展开 20 条子径。
+  水平环或显式探头位置均按方位和仰角联合距离取最多四个候选。两个方向的宽度均取 2° 和平均间距的 2/3 中较大值。
+  候选边界等距时按物理探头序号取舍。极点方位无定义，同距离的边界探头一起分摊。对入射场平移指数再归一，避免远离环面的功率消失。
+  保留功率不能证明高仰角覆盖。标准模型、标注子径的确定性相位和原有随机流保持原约定。
+- 以独立的 PCG64 按分量首次出现次序及物理探头顺序抽取 [0, 2π) 初相。
+  同一分量在同一探头下各发射口和两极化共用相位因子。行系数为源场乘功率份额平方根，再乘初相因子；
+  不引入接收方向图、实测探头固定相位、校准向量或额外多普勒。
+- `coefficients` 按有效源行、物理探头、θ/φ 排列。
+  `feed_power` 按发射口、物理探头、θ/φ 汇总各行功率，单次同频复数相加后的瞬时功率另算。
+  接线、路径功率补偿、阵列覆盖及现场验收均需独立核对。
+
 ### MPDB 接收天线前的统计目标（MPDB-018）
 
 给 `mimo_ota_simulator.mpdb_incident.incident_target` 传入同一次 `track_frames(..., power_basis="incident")` 的一个源帧。调用端先核对下行原件、收发端口和坐标，确认各发射口所选的接收阵元在同一参考位置。每个接收位置分别计算。入射场为 `FADE_L × PHASE × POLAR @ JONES_T`，按全局 θ、φ 排列，已经包含发射方向图与载频传播相位，不使用接收方向图或 H。分组须覆盖非零入射场，包括接收投影为零的射线。
