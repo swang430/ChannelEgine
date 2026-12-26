@@ -36,6 +36,7 @@ class LinkTransition:
     stop: _Edge
     phase_observed: np.ndarray
     residual_rad: np.ndarray
+    anchored: bool = False
 
     def sample(self, elapsed_s):
         """按段内秒数计算。对任意子区间都使用相同源锚点，不从上一块尾行起算。"""
@@ -60,15 +61,18 @@ class LinkTransition:
         fd = (1 - u) * f0 + u * f1
         forward = t[:, None] * (f0 * 0.5 + fd * 0.5)
         backward = (t[:, None] - self.duration_s) * (fd * 0.5 + f1 * 0.5)
-        phase = (
-            np.where(
-                a.coefficients != 0,
-                np.angle(a.coefficients) + 2 * np.pi * forward[:, :, None],
-                np.angle(b.coefficients) + 2 * np.pi * backward[:, :, None],
-            )
-            + s[:, :, None] * self.residual_rad
+        origin = np.where(a.coefficients != 0, a.coefficients, b.coefficients)
+        cycles = np.where(
+            a.coefficients != 0, forward[:, :, None], backward[:, :, None]
         )
-        signal = magnitude * np.exp(1j * phase)
+        rotation = 2 * np.pi * cycles
+        correction = s[:, :, None] * self.residual_rad
+        if self.anchored:
+            # 同频反相强径必须乘同一个旋转量。分别累加绝对角度会淹没相消后的弱径。
+            signal = magnitude * _unit(origin) * np.exp(1j * (rotation + correction))
+        else:
+            # 旧轨迹预览与归档回读共用原有的绝对相角运算顺序。
+            signal = magnitude * np.exp(1j * (np.angle(origin) + rotation + correction))
         frequency = fd[:, :, None] + (6 * u * (1 - u))[:, :, None] * (
             self.residual_rad / (2 * np.pi) / self.duration_s
         )
@@ -117,6 +121,14 @@ def _link_transition(left, right, duration, components):
     new = {track: right.clusters[label] for label, track in right.tracks.items()}
     keys = sorted(old.keys() | new.keys())
     a, b = _edge(keys, old, new, components), _edge(keys, new, old, components)
+    return _transition(keys, right.events, a, b, duration)
+
+
+def _unit(z):
+    return np.divide(z, abs(z), out=np.zeros_like(z), where=z != 0)
+
+
+def _transition(keys, events, a, b, duration, *, anchored=False):
     f0, f1 = a.doppler_hz, b.doppler_hz
     # 在 10^-8 的交界误差目标内为双精度相位累积留出舍入余量。
     peak = max(np.max(a.rms_hz, initial=0), np.max(b.rms_hz, initial=0))
@@ -127,11 +139,12 @@ def _link_transition(left, right, duration, components):
         raise ValueError("当前区段的相位推进超出可用精度")
     both = (a.coefficients != 0) & (b.coefficients != 0)
     advance = (duration * f0 * 0.5 + duration * f1 * 0.5)[:, None]
-    delta = (
-        np.angle(b.coefficients)
-        - np.angle(a.coefficients)
-        - 2 * np.pi * np.remainder(advance, 1.0)
+    relative = (
+        np.angle(_unit(b.coefficients) * _unit(a.coefficients).conj())
+        if anchored
+        else np.angle(b.coefficients) - np.angle(a.coefficients)
     )
+    delta = relative - 2 * np.pi * np.remainder(advance, 1.0)
     residual = (delta + np.pi) % (2 * np.pi) - np.pi
     # 相同的频移经各口不同功率加权后，积分的舍入误差随周数增长。
     # 用均方根保留正负频移抵消前的量级。半周附近只加整周，保留源端点相角。
@@ -144,7 +157,14 @@ def _link_transition(left, right, duration, components):
         if not np.isfinite(peak + correction).all():
             raise ValueError("当前区段的频移不可表示")
     return LinkTransition(
-        duration, np.asarray(keys, dtype=np.int64), right.events, a, b, both, residual
+        duration,
+        np.asarray(keys, dtype=np.int64),
+        events,
+        a,
+        b,
+        both,
+        residual,
+        anchored,
     )
 
 
@@ -238,6 +258,23 @@ def compare_ray_tracks(left, right, port, *, delay_limit_s, angle_limit_deg):
     floor = b.events["matched_floor"]
     if not b.events["needs_denser_input"] or floor is None:
         return None
+    x, y, i, j, typed = _ray_match(
+        a, b, left.power_basis, delay_limit_s, angle_limit_deg
+    )
+    previous = math.fsum(x[1][i]) / math.fsum(x[1])
+    current = math.fsum(y[1][j]) / math.fsum(y[1])
+    return {
+        "cluster_floor": floor,
+        "ray_floor": min(previous, current),
+        "previous_fraction": previous,
+        "current_fraction": current,
+        "coverage_change": min(previous, current) - floor,
+        "same_type_required": typed,
+        "pairs": sorted(zip(x[2][i].tolist(), y[2][j].tolist(), strict=True)),
+    }
+
+
+def _ray_match(a, b, basis, delay_limit_s, angle_limit_deg):
     if (
         not all(
             isinstance(x, Real)
@@ -255,25 +292,17 @@ def compare_ray_tracks(left, right, port, *, delay_limit_s, angle_limit_deg):
     types = None
     if "channel_type" in a.rays and "channel_type" in b.rays:
         types = np.union1d(a.rays["channel_type"], b.rays["channel_type"])
-    origin = min(a.rays["delay"].min(), b.rays["delay"].min())
+    origin = min(link.rays["delay"].min(initial=np.inf) for link in (a, b))
+    if not math.isfinite(origin):
+        origin = 0.0
     x, y = (
-        _ray_points(
-            item.rays, left.power_basis, origin, float(delay_limit_s), chord, types
-        )
+        _ray_points(item.rays, basis, origin, float(delay_limit_s), chord, types)
         for item in (a, b)
     )
+    if not len(x[0]) or not len(y[0]):
+        empty = np.empty(0, dtype=int)
+        return x, y, empty, empty, types is not None
     to_y = _nearest_unique(x[0], y[0])
     to_x = _nearest_unique(y[0], x[0])
     i = np.flatnonzero((to_y >= 0) & (to_x[to_y] == np.arange(len(to_y))))
-    j = to_y[i]
-    previous = math.fsum(x[1][i]) / math.fsum(x[1])
-    current = math.fsum(y[1][j]) / math.fsum(y[1])
-    return {
-        "cluster_floor": floor,
-        "ray_floor": min(previous, current),
-        "previous_fraction": previous,
-        "current_fraction": current,
-        "coverage_change": min(previous, current) - floor,
-        "same_type_required": types is not None,
-        "pairs": sorted(zip(x[2][i].tolist(), y[2][j].tolist(), strict=True)),
-    }
+    return x, y, i, to_y[i], types is not None
