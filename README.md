@@ -168,6 +168,15 @@ Full schema + service-side integration contract: see [`doc/MIMO_First_Integratio
 Enable `ChamberConfig.dual_polarized=True` and set `AntennaArrayConfig.polarization` to `'V'` or `'H'` for each Tx/Rx antenna. The synthesizer applies TR 38.901 §7.3.2 per-cluster 2×2 polarization mixing using the cluster's `xpr_db` and `initial_phases_rad`. Slant ±45° / arbitrary polarization is Phase 7 (deferred). See `docs/api/mimo_ota_simulator.md` §8 for the behavior matrix.
 
 
+### MPDB 动态传导的槽位预算（MPDB-014）
+
+用下节的逐射线参考 `model` 调用 `mimo_ota_simulator.tap_budget.plan_slot_budgets(model, budgets=(24,))`。返回以预算为键的计划。动态传导的离线研发预算为 1 至 24 个槽位。单帧研究入口 `compare_tap_budgets` 保留原有拆分策略和预算范围。
+
+- 写文件前先检查每段、每个端口对和两侧的源组数。任一侧超过预算就报出帧号、端口和所需组数，整批停止。零复系数的簇也可能含非零射线，不能在规划时提前丢弃。
+- 优先保留同一簇轨迹。剩余位置足够时让生灭分量各占一个位置。仅当两端并集超过预算时，按需要的最少对数共用位置。选择使新增加权时延平方误差之和最小的配对。每对代价为两侧组功率乘积除以功率和，再乘两侧功率重心时延差的平方。保留复系数相干和。这个目标仅用于安排交接，带内误差和实际强径换槽仍要独立比较。
+- `plan.blocks(64)` 逐块返回 `source` 和按端口对索引的 `taps`。每个端口的 `usage` 区分固定列宽 `device_slots`、逐行非零数 `used_taps` 与逐行零幅数 `zero_slots`。后两项之和等于列宽。空端口、相消和预留位置计入零幅。需要比较其他输出时可用 `mpdb_slots.slot_usage` 按实际系数核对。
+- 行内按时延升序排列，等时延按轨迹编号消除歧义。`left_groups` 和 `right_groups` 分别给出槽位对应的两侧簇轨迹号，−1 表示该侧没有贡献。相同槽位不代表相同物理射线。`columns_ns()` 每槽返回时延（ns）、实部和虚部三列。通过 `plan.sample(k, port, elapsed_s)` 核对端点，`plan.dense()` 复用相同配对加倍采样。设备如何处理换槽和重复时延仍需现场复核。
+
 ### MPDB 动态传导的未压缩参考和固定分组（MPDB-013）
 
 先核对原件、成员表摘要、端口和逐链路行序。输入取接收端复系数 H，或用 `conducted_ray_patterns.project_rays` 从同源极化矩阵、传播幅相和两端天线重新投影一次。投影后新增的非零射线也必须有成员。按下文调用 `track_frames(..., power_basis="h")`。
