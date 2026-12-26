@@ -168,6 +168,24 @@ Full schema + service-side integration contract: see [`doc/MIMO_First_Integratio
 Enable `ChamberConfig.dual_polarized=True` and set `AntennaArrayConfig.polarization` to `'V'` or `'H'` for each Tx/Rx antenna. The synthesizer applies TR 38.901 §7.3.2 per-cluster 2×2 polarization mixing using the cluster's `xpr_db` and `initial_phases_rad`. Slant ±45° / arbitrary polarization is Phase 7 (deferred). See `docs/api/mimo_ota_simulator.md` §8 for the behavior matrix.
 
 
+### MPDB 接收天线前的统计目标（MPDB-018）
+
+给 `mimo_ota_simulator.mpdb_incident.incident_target` 传入同一次 `track_frames(..., power_basis="incident")` 的一个源帧。调用端先核对下行原件、收发端口和坐标，确认各发射口所选的接收阵元在同一参考位置。每个接收位置分别计算。入射场为 `FADE_L × PHASE × POLAR @ JONES_T`，按全局 θ、φ 排列，已经包含发射方向图与载频传播相位，不使用接收方向图或 H。分组须覆盖非零入射场，包括接收投影为零的射线。
+
+```python
+from mimo_ota_simulator.mpdb_incident import incident_target
+
+target = incident_target(frame, transmitters=[0, 1, 2, 3], receiver=0,
+                         delay_limit_s=0.30e-9, angle_limit_deg=1.0)
+power = target.angular_power
+tx_matrix = target.tx_covariance([-50e6, 0, 50e6])
+polarization = target.polarization_covariance()
+```
+
+- `row_ids` 按有效射线的原始行号升序排列。`tx_index` 为发射口列表中的位置。`direction` 为从接收点指向来波的三维单位向量，`angular_power` 为每行两极化的线性功率。分量、时延和方向各自保留。簇内相消不会删除角功率。`silent_rows` 列出零入射行。
+- 如有同源对应依据，可传入 `component_by_row={源行号: 分量号}`，两者均为非负整数，须完整覆盖所选接收位置的全部非零行。每个分量每个发射口至多一行。无表时按每对发射口的时延、到达和出发方向做双向唯一近邻推定。三个归一化距离的平方和不大于 1，角度用单位球弦长，上例的容差仅供此组开发数据。存在类型码时只匹配等码。只合并组内任意两口都有直接对应且没有组外冲突的行。其余单列为 `singletons`。同簇、同序号均不能证明是同一物理射线。
+- `component` 按分量最早源行从零编号，仅在本帧内有效。`association` 记录声明或几何推定，`physical_identity` 保留未验证。各口在频偏 f 处分别乘 exp(−j2πfτ)，对同分量的发射向量做复外积，跨分量和极化求和，得到每个频偏的发射协方差。另按发射口累加入射 Jones 向量的复外积，保留极化交叉项。两者均未归一化。跨口关系缺依据时仅代表所选假设下的数字目标。
+
 ### MPDB 动态传导分配对照（MPDB-016）
 
 对下文的 `plan_conducted` 结果使用同一个至少覆盖 100 MHz 的时间轴。调用方先核实下行原件、成员、时钟、源帧和端口。以下实验仅用端口 H，不使用探头或外部 ASC 调参。四个输出各自贯穿整条路线，禁止按段或带宽选取最有利结果。产品默认入口保持不变。
