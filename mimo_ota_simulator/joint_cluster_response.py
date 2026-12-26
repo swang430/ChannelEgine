@@ -1,5 +1,7 @@
 """按已知簇成员关系归并一条阵元链路，保留该链路的实际幅相与时延。"""
 
+import math
+
 import numpy as np
 
 
@@ -103,10 +105,25 @@ def reduce_link(
     return result
 
 
-def associate_frames(previous, current, *, delay_limit_s, angle_limit_deg):
-    """用互为唯一最近邻的时延和到达角提出关联；未配对能量单列。"""
+def _geometry_limits(delay_s, delay_limit_s, angle_limit_deg):
+    # 与端口证据的并列判断相同。相近时延相减还要考虑原始秒值的舍入，
+    # 不能把角度使用的绝对误差（度）直接加到时延上。
+    # 门限小于源值的分辨率时，舍入余量不能反客为主或使归一化代价溢出。
+    relative_cap = math.sqrt(math.ulp(1.0))
+    return (
+        delay_limit_s * (1 + 1e-12)
+        + np.minimum(8 * math.ulp(1.0) * delay_s, relative_cap * delay_limit_s),
+        angle_limit_deg * (1 + 1e-12) + min(1e-12, relative_cap * angle_limit_deg),
+    )
+
+
+def associate_frames(
+    previous, current, *, delay_limit_s, angle_limit_deg, include_candidates=False
+):
+    """用互为唯一最近邻的时延和到达角提出关联。可另取门内候选以解释歧义。"""
     if not all(np.isfinite(v) and v > 0 for v in (delay_limit_s, angle_limit_deg)):
         raise ValueError("时延和角度容差必须为有限正数")
+    delay_limit_s, angle_limit_deg = float(delay_limit_s), float(angle_limit_deg)
     for group in (previous, current):
         for cluster in group.values():
             for field in ("path_power", "delay_s"):
@@ -117,16 +134,19 @@ def associate_frames(previous, current, *, delay_limit_s, angle_limit_deg):
                 raise ValueError("方位角应为有限值或未知")
     candidates = {}
     for a, left in previous.items():
+        max_delay, max_angle = _geometry_limits(
+            float(left["delay_s"]), delay_limit_s, angle_limit_deg
+        )
         for b, right in current.items():
             if left["azimuth_deg"] is None or right["azimuth_deg"] is None:
                 continue
-            delay = abs(left["delay_s"] - right["delay_s"]) / delay_limit_s
-            angle = (
-                abs((left["azimuth_deg"] - right["azimuth_deg"] + 180) % 360 - 180)
-                / angle_limit_deg
-            )
-            if delay <= 1 and angle <= 1:
-                candidates[a, b] = delay**2 + angle**2
+            delay = abs(float(left["delay_s"]) - float(right["delay_s"]))
+            delta = float(left["azimuth_deg"]) - float(right["azimuth_deg"])
+            angle = abs(math.remainder(delta, 360.0))
+            if delay <= max_delay and angle <= max_angle:
+                candidates[a, b] = (delay / delay_limit_s) ** 2 + (
+                    angle / angle_limit_deg
+                ) ** 2
 
     def closest(axis):
         groups = {}
@@ -144,7 +164,10 @@ def associate_frames(previous, current, *, delay_limit_s, angle_limit_deg):
     relative = {b: c["path_power"] / scale for b, c in current.items()} if scale else {}
     total = sum(relative.values())
     unmatched = sum(power for b, power in relative.items() if b not in matched)
-    return dict(
+    result = dict(
         previous_by_current=matched,
         unmatched_power_fraction=unmatched / total if total else None,
     )
+    if include_candidates:
+        result["candidate_pairs"] = list(candidates)
+    return result

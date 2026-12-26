@@ -178,6 +178,25 @@ Enable `ChamberConfig.dual_polarized=True` and set `AntennaArrayConfig.polarizat
 python -m mimo_ota_simulator.joint_trajectory clusters_joint_tx0rx0.csv --delay-limit-ns 20 --angle-limit-deg 10
 ```
 
+**逐端口跟踪 MPDB 成员（MPDB-008）**　CSV 命令和输出格式保持兼容。边界比较已修正浮点舍入导致的误判。调用方先核对下行原件、成员表摘要、端口清单和各帧源行顺序，再按帧传入同一批数据。
+
+```python
+from mimo_ota_simulator.mpdb_tracks import track_frames
+
+for frame in track_frames(
+    frames, ports=ports, grouping="reference_members",
+    delay_limit_s=20e-9, angle_limit_deg=10, power_basis="h",
+):
+    for port, link in frame.links.items():
+        if link.events is not None:
+            print(frame.frame_id, port, link.events["matched_floor"])
+```
+
+- `ports` 枚举预期的 (发射口, 接收口) 对。`frames` 依次给出 (连续源帧号, 端口对到射线列的映射)。每链路提供全表唯一的 `row_ids`、本帧 `labels`、接收复系数 `h`、`delay` 秒、`doppler` Hz 和全局角度 `aoa, zoa, aod, zod`（度）。可附 `channel_type` 和接收天线前 `incident` 两列复数（θ、φ）。已知空链路传空列。
+- 旧成员表只给非零 H 编号。按原行序还原，未覆盖的位置填 −1。以 `h` 或 `incident` 为功率依据，各簇用逐射线功率和统计，另存复数和。选定依据下有功率却缺成员则拒绝。H 路径的 `support.unassigned_incident` 列出需另分组的入射行，缺入射场时为 None。
+- `grouping` 区分同源参考表 `reference_members`、指定表 `supplied_members` 和仅共享时延边界的 `delay_bins`。对照编号最小的端口对，按时延、三维到达夹角和出发夹角分别查最近参考簇。超限、缺参考、并列或各维不一致和明确冲突分开列。即使三维均支持该编号，物理身份仍未核验。
+- `tracks` 按端口独立分配，只继承互为唯一最近邻的轨迹。时延与接收方位角容差沿用上例，属于分析假设。首帧没有事件。此后 `events` 列持续、新生、消失的轨迹号。两端各列未匹配的簇号与功率，有候选却未配对的歧义是其中的子集。任一端无功率则比例未定义，双侧匹配比例的较小值低于 90% 或缺失时提示加密。
+
 RT-IMT-2030 的成员表示例仅覆盖第 0 帧的 TX0～3 至 RX0。以八路传导基线的相同 101 个频点（±50 MHz）逐链路对比 MPDB，四条链路各 24 簇，宽带归一化均方误差分别为 −24.19、−24.26、−23.44、−24.09 dB。38 帧参考阵元簇表可单独用于跟踪，以示例容差得到 291 次关联。其余帧的逐射线成员关系、RX1 的成员关系以及真机播放均未由本样本验证。
 
 ### RT-IMT-2030 四发下行源帧探头 ASC（P1-84）
