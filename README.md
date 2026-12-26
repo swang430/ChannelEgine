@@ -168,6 +168,25 @@ Full schema + service-side integration contract: see [`doc/MIMO_First_Integratio
 Enable `ChamberConfig.dual_polarized=True` and set `AntennaArrayConfig.polarization` to `'V'` or `'H'` for each Tx/Rx antenna. The synthesizer applies TR 38.901 §7.3.2 per-cluster 2×2 polarization mixing using the cluster's `xpr_db` and `initial_phases_rad`. Slant ±45° / arbitrary polarization is Phase 7 (deferred). See `docs/api/mimo_ota_simulator.md` §8 for the behavior matrix.
 
 
+### MPDB 动态统计 PFS 的随机状态（MPDB-020）
+
+对同一次 `track_frames` 生成的下行双极化入射帧，调用
+`mimo_ota_simulator.mpdb_pfs_route.plan_pfs(frames, chamber, transmitters=..., receiver=..., tx_delay_limit_s=..., tx_angle_limit_deg=..., delay_limit_s=..., angle_limit_deg=..., **clock)`。
+时间、环境和速度约束与 `plan_timeline` 相同。传入接收参考位置及完整的升序发射口清单。
+带 `tx_` 的容差用于同帧跨发射口比较，另一组用于相邻帧的同口匹配。两者均为几何推定，物理身份未验证。
+
+- 相邻帧要求双向唯一近邻，且共同发射口的关联一致。冲突或拆并时保留独立的生灭，单侧新增发射口可沿用其他口确认的轨迹。
+  静态停留且频移为零时允许相同的入射射线多重集换序。人为重定时的静态停留要求方向和探头功率分配一致，有原始时间时保留原运动数据。
+  每段每口均记录匹配功率、冲突、出现和消失。
+- `route.realize(seed)` 按首次出现的帧及分量最小源行分配轨迹号，生成全程唯一的轨迹 × 物理探头初相表。
+  复用源帧相位、频移积分、端点残差修正及生灭包络。探头间只平滑转移功率份额，不附加频移。
+  端点残差可能使实际频移高于静态几何上限，时钟按包含修正和带边时延变化的峰值估算，并单列限制。
+- `playback.blocks(max_rows)` 逐块给出时间、轨迹和未压缩源场。
+  `block.coefficients((tx, rx), probe)` 返回该物理探头的逐时刻、逐射线、θ/φ 复系数，时延见
+  `block.sample.paths[tx, rx].delay_s`。可按 `block.mappings[tx, rx]` 核对两端源行和簇号，缺侧为 −1。
+  `playback.sample(segment_index, port, probe, elapsed_s)` 可直接核对两段交界。加密用 `route.dense().realize(seed)`。
+  核对交界不能证明稀疏源帧之间的传播细节。此处只提供数字域参考，不写设备文件。
+
 ### MPDB 真实射线的统计 PFS 单帧（MPDB-019）
 
 给下节的 `IncidentTarget` 和双极化 `ChamberConfig`，调用
