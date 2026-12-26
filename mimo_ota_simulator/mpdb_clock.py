@@ -142,8 +142,9 @@ def _project(frame, velocity, carrier):
         if not np.isfinite(frequency).all():
             raise ValueError("投影频移超过可表示范围")
         # 原始射线及原频移保留。用每条射线的投影重新按原功率依据归并。
-        groups, _ = _clusters({**rays, "doppler": frequency}, frame.power_basis)
-        result[port] = replace(link, clusters=groups)
+        projected = {**rays, "doppler": frequency}
+        groups, _ = _clusters(projected, frame.power_basis)
+        result[port] = replace(link, rays=projected, clusters=groups)
     return replace(frame, links=result)
 
 
@@ -207,6 +208,7 @@ def _plan_segment(
     carrier,
     bandwidth,
     limitations,
+    connect,
 ):
     duration = stop - start
     velocity = None
@@ -223,7 +225,18 @@ def _plan_segment(
     motion = _motion(clock, environment, velocity, limitations)
     if motion in ("dwell", "projected"):
         a, b = _project(a, velocity, carrier), _project(b, velocity, carrier)
-    links = connect_frames(a, b, duration_s=duration)
+    links = (
+        connect_frames(a, b, duration_s=duration)
+        if connect is None
+        else connect(
+            a,
+            b,
+            duration_s=duration,
+            stationary=environment == "static"
+            and velocity is not None
+            and not velocity.any(),
+        )
+    )
     if motion == "dwell":
         if not all(_same_dwell(t) for t in links.values()):
             raise ValueError(
@@ -270,6 +283,7 @@ def plan_timeline(
     positions_m=None,
     speed_m_s=None,
     minimum_rate_hz=None,
+    _connect=None,
 ):
     """输入采用调用方已核对且归零的秒值。只有明确的静态环境才按运动重算频移。"""
     carrier = _positive(carrier_hz, "载频")
@@ -308,6 +322,7 @@ def plan_timeline(
                     carrier,
                     bandwidth,
                     limitations,
+                    _connect,
                 )
             )
         previous = frame

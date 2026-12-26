@@ -168,6 +168,27 @@ Full schema + service-side integration contract: see [`doc/MIMO_First_Integratio
 Enable `ChamberConfig.dual_polarized=True` and set `AntennaArrayConfig.polarization` to `'V'` or `'H'` for each Tx/Rx antenna. The synthesizer applies TR 38.901 §7.3.2 per-cluster 2×2 polarization mixing using the cluster's `xpr_db` and `initial_phases_rad`. Slant ±45° / arbitrary polarization is Phase 7 (deferred). See `docs/api/mimo_ota_simulator.md` §8 for the behavior matrix.
 
 
+### MPDB 动态传导的未压缩参考和固定分组（MPDB-013）
+
+先核对原件、成员表摘要、端口和逐链路行序。输入取接收端复系数 H，或用 `conducted_ray_patterns.project_rays` 从同源极化矩阵、传播幅相和两端天线重新投影一次。投影后新增的非零射线也必须有成员。按下文调用 `track_frames(..., power_basis="h")`。
+
+```python
+from mimo_ota_simulator.mpdb_conducted import plan_conducted, fixed_groups, responses
+
+model = plan_conducted(frames, delay_limit_s=20e-9, angle_limit_deg=10, **clock)
+for block in model.timeline.blocks(64):
+    k = block.segment_index
+    t = block.times_s - model.timeline.segments[k].start_s
+    for port, paths in block.paths.items():
+        reference = responses(paths.coefficients[..., 0], paths.delay_s, offsets_hz)
+        groups = fixed_groups(paths, model.members[k][port], t)
+        baseline = responses(groups.coefficients, groups.delay_s, offsets_hz)
+```
+
+- `clock` 用下节的时间和运动参数。逐射线重算时钟。不会因同簇射线的频移或复系数相消而低估更新率。两端匹配沿用下文的几何判据，未匹配射线各自生灭。静态停留允许完全相同的重复射线换序。轨迹号取首次出现的源行号，仅用于计算追踪。每段每口的 `members` 保存两端源行号和簇轨迹号，缺侧记为 −1。没有推断跨口物理身份。
+- 基线沿用同一批动态射线。组内相干求和，时延取当时的功率重心。匹配射线换组时以三次平滑权重在原组与新组间分别划分复系数和功率。单侧分量只施加一次生灭包络。这个中间结果保留所有组，未套用设备预算，不可直接当作设备文件。
+- 将各端口的频响按同一次序堆在首轴，调用 `mpdb_conducted.port_phase_errors(reference, candidate)`。按端口对字典序返回每个时频点的绝对相对相位误差（度）。参考功率为零或比该点最强口低 30 dB 以上的口不参与，含它的对记 NaN 并单列排除数。恰好低 30 dB 仍参与，有效参考对应的候选为零计 180°。这是传导端口关系，未涉及实物探头相位。
+
 ### MPDB 共用采样时钟（MPDB-010）
 
 `mimo_ota_simulator.mpdb_clock.plan_timeline` 接收下节的跟踪结果。调用方负责核实原件、帧号、物理时钟来源及坐标适用性。传入同一顺序的 `frame_ids` 和从零开始的 `times_s`，另外指定载频与分析带宽（Hz）。可传各源帧同一个参考接收阵元的三维全局位置 `positions_m`（米）。

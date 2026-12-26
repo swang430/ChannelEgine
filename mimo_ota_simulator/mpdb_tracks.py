@@ -142,6 +142,13 @@ def _side(groups, matched, candidates):
     }
 
 
+def _needs_denser_input(floor):
+    return floor is None or (
+        floor < 0.9
+        and not math.isclose(floor, 0.9, rel_tol=0, abs_tol=8 * math.ulp(0.9))
+    )
+
+
 def _events(previous, groups, tracks, matches, pairs):
     left = _side(previous.clusters, set(matches.values()), {a for a, _ in pairs})
     right = _side(groups, set(matches), {b for _, b in pairs})
@@ -154,11 +161,7 @@ def _events(previous, groups, tracks, matches, pairs):
         "born": sorted(tracks[b] for b in right["unmatched"]),
         "ended": sorted(previous.tracks[a] for a in left["unmatched"]),
         "matched_floor": floor,
-        "needs_denser_input": floor is None
-        or (
-            floor < 0.9
-            and not math.isclose(floor, 0.9, rel_tol=0, abs_tol=8 * math.ulp(0.9))
-        ),
+        "needs_denser_input": _needs_denser_input(floor),
     }
 
 
