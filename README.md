@@ -168,6 +168,21 @@ Full schema + service-side integration contract: see [`doc/MIMO_First_Integratio
 Enable `ChamberConfig.dual_polarized=True` and set `AntennaArrayConfig.polarization` to `'V'` or `'H'` for each Tx/Rx antenna. The synthesizer applies TR 38.901 §7.3.2 per-cluster 2×2 polarization mixing using the cluster's `xpr_db` and `initial_phases_rad`. Slant ±45° / arbitrary polarization is Phase 7 (deferred). See `docs/api/mimo_ota_simulator.md` §8 for the behavior matrix.
 
 
+### MPDB 共用采样时钟（MPDB-010）
+
+`mimo_ota_simulator.mpdb_clock.plan_timeline` 接收下节的跟踪结果。调用方负责核实原件、帧号、物理时钟来源及坐标适用性。传入同一顺序的 `frame_ids` 和从零开始的 `times_s`，另外指定载频与分析带宽（Hz）。可传各源帧同一个参考接收阵元的三维全局位置 `positions_m`（米）。
+
+| clock | 散射及运动依据 | 频移处理 |
+|---|---|---|
+| `source` | 已核对源秒值和源频移 | 保留源频移。停车时仍可能有移动散射，不允许指定速度覆盖 |
+| `operator_constant_speed` | 明确选择 `environment="static"`，发射端和环境静止、接收阵列平移。每段位移非零且与时间和 `speed_m_s` 相符 | 每段两端沿本段速度，按载频除以光速、乘速度与逐射线来波单位向量的点积，再按原成员和功率依据归并 |
+| `operator_segment_durations` | 明确静态环境且有位置 | 按各段位移和时长重算。停留段投影为零，若两端轨迹、时延或复响应不一致，提示核查静态假设 |
+| `operator_segment_durations` | 缺少位置、散射未知 `unknown` 或存在移动散射 `moving_scatterers` | 只作预览，保留源频移，不从指定时长推断多普勒缩放 |
+
+每段保存端口、起止帧、速度、频移依据及峰值。频移峰值含相位残差平滑产生的修正，按二次函数的两端和段内极值计算。另给出静态单径的速度上限对应频移，簇相位变化超过它时列入 `limitations`，不裁剪信号。再计入带边时延变化的影响。研发采样下限取带边峰值的四倍、最短段时长的四倍倒数和可选 `minimum_rate_hz` 的最大值。行数向上取整，实际更新率为行数除以总时长。
+
+取整后复核实际更新率，并按写出的秒值核对每段至少四行，必要时补行。`timeline.row_ranges()` 逐段给出段号、首行和不含的末行，可预先核算文件大小。`timeline.blocks(max_rows)` 用相同行号返回半开时间区间 [0, T) 的均匀采样。每块最多覆盖一个源帧区段，端口内各列的轨迹号取该段的 `links[port].tracks`。通过 `timeline.dense()` 在相同区间以两倍更新率复算带外能量。上述行数、频移和更新率属于离线计算，未代表设备容量、输出谱或实景保真度已经验证。
+
 ### MPDB 两帧交接和全程复核（MPDB-009）
 
 将下节同一次 `track_frames` 调用的相邻两帧传给 `mpdb_evolution.connect_frames(left, right, duration_s=...)`，或用 `mpdb_evolution.iter_evolution(frames, times_s)` 顺序取出全程各段。两个入口均在 `mimo_ota_simulator` 包内。应消费到末尾以核对帧数。对每段每端口调用 `segment.links[tx, rx].sample(elapsed_s)`，传严格升序的段内秒数，可包含两端。数组列由本段 `tracks` 标识，源帧簇号、轨迹号和设备抽头槽号分别使用。

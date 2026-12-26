@@ -81,6 +81,11 @@ def _read_rays(link, basis):
     return result
 
 
+def _coherent_sum(column):
+    # 强径相消后仍需保留弱径。停留和移动段共用同一复数锚点，不能依赖源行排列。
+    return complex(math.fsum(column.real), math.fsum(column.imag))
+
+
 def _clusters(rays, basis):
     # 用实际参考点的非相干功率作权重。入射场保留两分量，不经过接收天线。
     values = rays[basis]
@@ -108,8 +113,12 @@ def _clusters(rays, basis):
     for label, cluster in groups.items():
         mask = selected["labels"] == label
         cluster["row_ids"] = selected["row_ids"][mask].tolist()
-        if incident:
-            cluster["coefficient"] = selected["incident"][mask].sum(axis=0)
+        field = selected[basis][mask]
+        cluster["coefficient"] = (
+            np.asarray([_coherent_sum(c) for c in field.T])
+            if incident
+            else _coherent_sum(field)
+        )
     return groups, selected
 
 
