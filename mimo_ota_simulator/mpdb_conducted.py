@@ -158,6 +158,20 @@ def _sum(z):
     return total
 
 
+def _power_delay(amplitudes, delays):
+    # 先将幅度归一化，再按逐射线非相干功率加权。用相对时延求和，
+    # 保证相同时延的组不会因功率或成员数不同出现末位差，导致误换槽。
+    scale = amplitudes.max(axis=1, keepdims=True)
+    power = np.zeros_like(amplitudes)
+    np.divide(amplitudes, scale, out=power, where=scale > 0)
+    power **= 2
+    total = power.sum(axis=1, keepdims=True)
+    np.divide(power, total, out=power, where=total > 0)
+    origin = delays.min(axis=1, keepdims=True, where=power > 0, initial=np.inf)
+    origin[total == 0] = 0
+    return origin[:, 0] + (power * (delays - origin)).sum(axis=1)
+
+
 def fixed_groups(paths, members, elapsed_s):
     """按两端固定成员表归并。跨组时只在两个归属间平滑转交同一条已演进的射线。"""
     t = _times(elapsed_s)
@@ -182,16 +196,11 @@ def fixed_groups(paths, members, elapsed_s):
     for col, track in enumerate(groups):
         mask = (start == track) | (stop == track)
         w = (1 - s) * (start[mask] == track) + s * (stop[mask] == track)
-        z = h[:, mask]
+        # 布尔列选择可能返回列优先数组。固定沿连续的射线轴归并，避免分块改变舍入顺序。
+        z = np.ascontiguousarray(h[:, mask])
+        delays = np.ascontiguousarray(paths.delay_s[:, mask])
         coeff[:, col] = _sum(z * w)
-        # 以当前时刻每条射线的非相干功率为权重。先归一化，避免直接平方溢出。
-        power = abs(z) * np.sqrt(w)
-        scale = power.max(axis=1, keepdims=True)
-        np.divide(power, scale, out=power, where=scale > 0)
-        power **= 2
-        total = power.sum(axis=1, keepdims=True)
-        np.divide(power, total, out=power, where=total > 0)
-        delay[:, col] = (power * paths.delay_s[:, mask]).sum(axis=1)
+        delay[:, col] = _power_delay(abs(z) * np.sqrt(w), delays)
     if not np.isfinite(coeff).all() or not np.isfinite(delay).all():
         raise ValueError("固定分组结果超出可表示范围")
     return GroupSamples(groups, coeff, delay)

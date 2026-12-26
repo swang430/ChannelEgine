@@ -4,6 +4,30 @@ import numpy as np
 from .channel_comparison import _paths, _real, _positive, frequency_response, compare_responses
 
 
+def _budgets(values):
+    try:
+        budgets = tuple(values)
+    except TypeError as exc:
+        raise ValueError("预算须为唯一正整数序列") from exc
+    if (
+        not budgets
+        or any(type(b) is not int or b < 1 for b in budgets)
+        or len(set(budgets)) != len(budgets)
+    ):
+        raise ValueError("预算必须为唯一正整数")
+    return budgets
+
+
+def plan_slot_budgets(model, *, budgets=(24,)):
+    """逐个预算规划整条传导路线。先核对所有源帧和端口，再按块计算各行。"""
+    from .mpdb_slots import build_schedule
+
+    limits = _budgets(budgets)
+    if max(limits) > 24:
+        raise ValueError("动态传导研发预算上限为 24 个设备槽位")
+    return {limit: build_schedule(model, limit) for limit in limits}
+
+
 def compare_tap_budgets(paths, offsets_hz, port_pairs, *, budgets=(24,26,31),
                         amplitude_floor=1e-8, time_basis=None, delay_zero_basis=None):
     """单帧多端口固定成员扫描。返回 NumPy 频响及 JSON 安全 metrics。
@@ -15,9 +39,7 @@ def compare_tap_budgets(paths, offsets_hz, port_pairs, *, budgets=(24,26,31),
     floor=_positive(amplitude_floor,'幅度下限')
     f=_real(offsets_hz,'频偏')
     if f.ndim!=1 or not len(f): raise ValueError('需要一维频偏')
-    budgets=tuple(budgets)
-    if not budgets or any(type(b) is not int or b<1 for b in budgets) or len(set(budgets))!=len(budgets):
-        raise ValueError('预算必须为唯一正整数')
+    budgets=_budgets(budgets)
     data=[]
     for h,t,g in paths:
         h,t=_paths(h,t); g=np.asarray(g)
