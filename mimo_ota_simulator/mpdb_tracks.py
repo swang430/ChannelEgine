@@ -1,7 +1,7 @@
 """同源 MPDB 成员表的跨帧轨迹。只按本端口的传播数据推定连续性。"""
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from numbers import Integral, Real
 
 import numpy as np
@@ -24,6 +24,8 @@ class TrackedFrame:
     frame_id: int
     links: dict[tuple[int, int], TrackedLink]
     power_basis: str
+    # 轨迹号在每次迭代时重新分配。同号且相邻的两帧仍须来自同一次跟踪。
+    sequence: object = field(default_factory=object, repr=False, compare=False)
 
 
 _GEOMETRY = ("delay", "aoa", "zoa", "aod", "zod", "doppler")
@@ -182,6 +184,7 @@ def track_frames(
         raise ValueError("时延和角度容差须为有限正数")
     limits = {name: float(value) for name, value in limits.items()}
     seen = set()
+    sequence = object()
     previous = None
     next_track = 0
     for index, links in frames:
@@ -227,7 +230,7 @@ def track_frames(
                     old, clusters, tracks, matches, association["candidate_pairs"]
                 )
             result[port] = TrackedLink(rays, clusters, tracks, support, events)
-        previous = TrackedFrame(int(index), result, power_basis)
+        previous = TrackedFrame(int(index), result, power_basis, sequence)
         yield previous
     if previous is None:
         raise ValueError("至少需要一个源帧")
