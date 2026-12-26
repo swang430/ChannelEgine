@@ -35,7 +35,7 @@ def _prepare(link):
     return data
 
 
-def _compare(data, ref):
+def _compare(data, ref, *, limits=None):
     """分簇批量查最近邻，完整候选仅保留在每个已分配簇的代表行上。"""
     from scipy.spatial import cKDTree
 
@@ -61,11 +61,18 @@ def _compare(data, ref):
             points = ref[key].reshape(-1, width)[subset]
             distance, pos = cKDTree(points).query(data[key].reshape(-1, width))
             indices[:, axis] = subset[pos]
-            scores[:, axis] = (
-                distance
-                if axis == 0
-                else np.rad2deg(2 * np.arcsin(np.minimum(1, distance / 2)))
-            )
+            if axis == 0:
+                scores[:, axis] = distance
+            elif limits is None:
+                scores[:, axis] = np.rad2deg(2 * np.arcsin(np.minimum(1, distance / 2)))
+            else:
+                # 两个相反方向的弦长会舍入为 2，半角正切同时看和与差。
+                norm_sum = np.linalg.norm(data[key] + points[pos], axis=1)
+                # 近反向时同簇多个弦长可能都舍入成 2。对这些行用最大向量和消除行序影响。
+                if len(points) > 1:
+                    for i in np.flatnonzero(distance >= 2 - np.sqrt(np.finfo(float).eps)):
+                        norm_sum[i] = np.linalg.norm(data[key][i] + points, axis=1).max()
+                scores[:, axis] = np.rad2deg(2 * np.arctan2(distance, norm_sum))
         same = labels == cluster
         assigned[same] = indices[same]
         assigned_delta[same] = scores[same]
@@ -88,6 +95,25 @@ def _compare(data, ref):
         & ~tied.any(axis=1)
         & np.isin(labels, ref_labels)
     )
+    if limits is not None:
+        from .joint_cluster_response import _geometry_limits
+
+        # 仅核对各维最近的参考簇，三个最近成员不一定是同一条射线。
+        missing = ~np.isin(labels, ref_labels)
+        delay, angle = _geometry_limits(data["delay"], *limits)
+        outside = ~missing & ((best[:, 0] > delay) | (best[:, 1:] > angle).any(axis=1))
+        eligible = ~(missing | outside)
+        agrees = winner[:, 0] == labels
+        return {
+            key: data["row_ids"][mask].tolist()
+            for key, mask in {
+                "missing_reference": missing,
+                "outside_limits": outside,
+                "ambiguous": eligible & ~distinct,
+                "consistent": eligible & distinct & agrees,
+                "conflict": eligible & distinct & ~agrees,
+            }.items()
+        }
     samples, coverage = [], {}
     power = abs(data["h"]) ** 2
     for cluster in np.unique(labels):
@@ -177,6 +203,19 @@ def _compare(data, ref):
             columns = {key: [None] * n for key in columns}
         raw[field] = columns
     return samples, coverage, raw
+
+
+def _compare_active_members(link, reference, *, delay_limit_s, angle_limit_deg):
+    """仅处理 track_frames 已校验和筛选的数组。返回按依据分类的源行号。"""
+    for labels in (link["labels"], reference["labels"]):
+        if (
+            not isinstance(labels, np.ndarray)
+            or labels.dtype.kind not in "iu"
+            or np.any(labels < 0)
+        ):
+            raise ValueError("跨端口核对只接受有成员依据的射线")
+    current, ref = _prepare(link), _prepare(reference)
+    return _compare(current, ref, limits=(delay_limit_s, angle_limit_deg))
 
 
 def analyze_frame(frame, links, offsets_hz, amplitude_floor=None):
