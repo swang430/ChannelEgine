@@ -255,8 +255,19 @@ def track_frames(
             if "incident" in rays:
                 missing = (rays["labels"] < 0) & (rays["incident"] != 0).any(axis=1)
                 support["unassigned_incident"] = rays["row_ids"][missing].tolist()
+            # 只有原成员或原来共用的时延区间可跨口查证。策略编号仅在本链路内使用。
+            if decisions is not None and grouping != "source_rows":
+                selected["labels"] = prepared[port]["labels"][rays["labels"] >= 0]
             if port == keys[0]:
                 reference = selected
+            elif grouping == "source_rows":
+                support.update(
+                    missing_reference=selected["row_ids"].tolist(),
+                    outside_limits=[],
+                    ambiguous=[],
+                    consistent=[],
+                    conflict=[],
+                )
             else:
                 support.update(_compare_active_members(selected, reference, **limits))
             tracks = {}

@@ -366,3 +366,59 @@ def test_no_member_claim_when_recomputing_delay_bins():
     assert result.support["membership"]["reference_coverage"] == "unverified"
     assert result.support["membership"]["source_grouping"] == "delay_bins"
     assert result.support["membership"]["source_labels"] == [9, 7, 9, -1]
+
+
+@pytest.mark.parametrize("basis", ["h", "incident"])
+@pytest.mark.parametrize(
+    "grouping", ["reference_members", "supplied_members", "delay_bins", "source_rows"]
+)
+def test_cross_port_evidence_does_not_compare_local_ids(basis, grouping):
+    links = {(0, 0): link(), (1, 0): link(10)}
+    for rays in links.values():
+        rays["labels"] = [5, 7, 3, -1]
+        rays["aoa"][2] = rays["aod"][2] = 60
+        if grouping == "source_rows":
+            del rays["labels"]
+
+    def decide(p):
+        rows = sdk.read_request(p).arrays
+        a = np.array([5, 7, 3, -1, 3, 7, 5, -1], dtype="<i8")
+        a[rows["power"] == 0] = -1
+        return sdk.make_response(
+            p, dict(source_rows=rows["source_rows"], local_group=a)
+        )
+
+    b = build(decide, [(4, links)], basis=basis, grouping=grouping)[0].links[1, 0]
+    assert b.clusters[3]["row_ids"] == [13] and b.clusters[5]["row_ids"] == [12]
+    expected = [13, 11, 12] if basis == "incident" else [13, 12]
+    raw = grouping == "source_rows"
+    assert b.support["missing_reference"] == (expected if raw else [])
+    assert b.support["consistent"] == ([] if raw else expected)
+    assert not (
+        b.support["ambiguous"] or b.support["conflict"] or b.support["outside_limits"]
+    )
+
+
+def test_retain_large_labels_per_link_keeps_partition_and_source_proof():
+    from mimo_ota_simulator.mpdb_plugins.cluster import retain_groups
+
+    huge = 2**63 - 1
+    links = {(0, 0): link(), (1, 0): link(10)}
+    for port, labels in zip(
+        links, ([huge, 0, huge, 1], [24, huge, 24, 0]), strict=True
+    ):
+        links[port]["labels"] = labels
+    frame = build(retain_groups, [(4, links)], basis="incident", limit=2)[0]
+    for i, (port, source) in enumerate(links.items()):
+        item = frame.links[port]
+        assert item.support["membership"]["source_labels"] == source["labels"]
+        assert item.rays["labels"].tolist() == (
+            [1, 0, 1, -1] if i == 0 else [0, 1, 0, -1]
+        )
+        assert sorted(c["row_ids"] for c in item.clusters.values()) == [
+            [10 * i + 1],
+            [10 * i + 3, 10 * i + 2],
+        ]
+    assert frame.links[1, 0].support["missing_reference"] == [13, 12]
+    with pytest.raises(ValueError):
+        build(retain_groups, [(4, links)], basis="incident", limit=1)

@@ -1,6 +1,7 @@
 """整帧聚簇。保留原件行序，簇号仅在本帧本收发链路内有效。"""
 
 from hashlib import sha256
+from itertools import pairwise
 from secrets import token_hex
 
 import numpy as np
@@ -23,13 +24,19 @@ def retain_groups(packet):
     a = cluster_input(packet).arrays
     if a["source_kind"][0] == 0:
         raise ValueError("没有已登记的原成员")
-    return make_response(
-        packet,
-        dict(
-            source_rows=a["source_rows"],
-            local_group=np.where(a["power"] > 0, a["source_group"], -1).astype("<i8"),
-        ),
-    )
+    result = np.where(a["power"] > 0, a["source_group"], -1).astype("<i8")
+    for i, (start, end) in enumerate(pairwise(a["row_offsets"])):
+        local = result[start:end]
+        if not np.any(local >= MAX_TAPS):
+            continue
+        active = np.unique(local[local >= 0])
+        if len(active) > a["group_limit"][i]:
+            raise ValueError("原成员组数超过本链路上限")
+        # 保留能直接使用的编号，按源号升序用本链路的空号替换大编号。
+        free = sorted(set(range(MAX_TAPS)) - set(active))
+        for new, old in zip(free, active[active >= MAX_TAPS]):
+            local[local == old] = new
+    return make_response(packet, dict(source_rows=a["source_rows"], local_group=result))
 
 
 def delay_groups(packet):
