@@ -88,6 +88,8 @@ def test_capabilities_and_stage_versions_are_closed():
     assert set(PROFILES["conducted_dynamic"]) == set(STAGE_CONTRACTS) - {"pfs_weights"}
     assert set(PROFILES["ota_pfs"]) == set(STAGE_CONTRACTS)
     assert set(ENABLED) == {
+        ("conducted_dynamic", "cluster/1"),
+        ("ota_pfs", "cluster/1"),
         ("conducted_dynamic", "taps/1"),
         ("ota_pfs", "pfs_weights/1"),
     }

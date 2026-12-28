@@ -4,13 +4,13 @@
 
 | 阶段 | 动态传导 `conducted_dynamic` | 统计 PFS `ota_pfs` |
 |---|---|---|
-| `cluster/1` 聚簇 | 预留 | 预留 |
+| `cluster/1` 聚簇 | 端口复响应 H | 双极化入射场 E |
 | `track/1` 跟踪 | 预留 | 预留 |
 | `taps/1` 组交接 | 受信策略与批量决策 | 预留 |
 | `pfs_weights/1` 权重 | 不适用 | 受信策略与批量决策 |
 | `evolve/1` 逐径演进 | 预留 | 预留 |
 
-`STAGE_CONTRACTS` 给出阶段版本，`PROFILES` 给出方案位置，`ENABLED` 仅列出可交换数据的两种组合。预留位置继续由宿主管理。未知版本、越界模式、额外字段、复数或对象数组均拒绝。协议及数组字典见 [contracts.py](../mimo_ota_simulator/mpdb_plugins/contracts.py)，可调用 `fields("taps/1", response=True)` 查看指定方向的名称、类型、单位和形状。
+`STAGE_CONTRACTS` 给出阶段版本，`PROFILES` 给出方案位置，`ENABLED` 只列出引擎已开放的数据交换组合。平台的方案批准与可运行范围单独核验。预留位置继续由宿主管理。未知版本、越界模式、额外字段、复数或对象数组均拒绝。协议及数组字典见 [contracts.py](../mimo_ota_simulator/mpdb_plugins/contracts.py)，可调用 `fields("taps/1", response=True)` 查看指定方向的名称、类型、单位和形状。
 
 ## 最小例子
 
@@ -40,6 +40,32 @@ reply = make_response(request, {
 assert validate_sequence([(request, reply)]) == 1
 assert read_response(request, reply).arrays["power_share"][0, 0] == 1
 ```
+
+## 逐帧聚簇
+
+`cluster/1` 的输入是一帧的全部链路，一次请求不能跨帧或拆帧。算法只指定局部成员。原始行号、几何、复系数、跨帧身份、参考与分组来源均由宿主保管。宿主负责先核对原件和成员表同源。传导用天线后的 H，统计 PFS 用接收天线前的 E。只传非相干线性功率。两个极化有任一非零即为有效入射行，与 H 是否为零无关。
+
+| 数组 | 形状及约束 |
+|---|---|
+| `port_keys`、`row_offsets` | [B,3] 按帧、发、收端口定位链路。[B+1] 为源行边界，空链路也有记录。B 和全帧原行数 R 分别不超过 65,536 |
+| `source_kind`、`group_limit` | 各 [B]，一帧一致。来源 0、1、2、3 依次为未分组源行、同源参考、同源外部成员和明确选择的时延分组。上限是每链路非空组数，取 1 到 24 |
+| `source_rows`、`channel_type`、`source_group` | 各 [R]，原件全表中唯一的行号、原类型和原簇号。类型列缺失记 −1，保留类型 10 及其他未知码。原簇号 −1 表示原来未分组 |
+| `delay_s`、`arrival_deg`、`departure_deg`、`power` | [R] 秒、[R,2] 入射与出射全局方向（方位角 0 至小于 360°、天顶角 0 至 180°）、[R] 非负线性功率。数组不含暗室信息 |
+| 返回 `source_rows`、`local_group` | 各 [R]，源行顺序逐一相同。有效行分配 0 至 23 的本地簇号，允许不连续。且仅静默行取 −1。相同号码跨链路或跨帧不代表同一物理分量 |
+
+宿主调用示例使用已有的 `frames`、`ports` 和同源成员。省略 `cluster` 时原处理路径保持不变。开发者包中的 [cluster.py](../mimo_ota_simulator/mpdb_plugins/cluster.py) 可独立读取请求及构造决策。
+
+```python
+from mimo_ota_simulator.mpdb_tracks import track_frames
+from mimo_ota_simulator.mpdb_plugins.cluster import retain_groups
+
+output = track_frames(frames, ports=ports, grouping="reference_members",
+                      power_basis="h", delay_limit_s=20e-9, angle_limit_deg=10,
+                      cluster=retain_groups, cluster_limit=24)
+```
+
+- `retain_groups` 复用旧成员。缺少有效行的原成员时拒绝，不隐式换算法。未分组数据使用 `grouping="source_rows"`，不传 `labels`，显式选定算法，例如 `delay_groups`。该策略用全帧有效时延的等宽区间，切换组数会改变分组。
+- 每条链路的 `rays` 保留源行号和新标签，`support["membership"]` 保存原标签、有效和静默行、功率依据、上限、输入和决策摘要。`reference_coverage` 只表示该链路的有效行是否都有同源表成员。无表、按时延分组或整条链路静默均记未验证。跨口几何证据单独保存。同号簇和几何相符都不能确认物理身份。
 
 ## 传导组交接
 
@@ -92,7 +118,7 @@ example = synthesize_frame(target, chamber, seed=1200, weights=two_nearest)
 
 ## 接收与复核
 
-1. 每条 `Packet` 包含 UTF-8 控制 JSON 字节串和以数组名称索引的原始字节串。先限制控制区不超过 16 KiB，调用 `buffer_lengths(control)` 核算请求或 `buffer_lengths(control, request=原请求)` 核算回包。只按返回的名称和长度读取，拒绝缺件、多件或尾随数据。每条消息的数值区合计不超过 16 MiB。每块 1 至 65,536 条，总数不超过 1,048,576，探头 1 至 256 个。这些是 v1 数据交换配额。PFS 提交时会预查回包字节数 `8 × R × (P + 1)`，包含全部份额及原行键。超出单块配额可拆小再提交。
-2. 控制区包括 `protocol=mpdb-stage/1`、阶段、模式、阵列类型、32 位小写十六进制任务号、64 位小写十六进制输入摘要、从零开始的序号、半开区间、总数和空状态摘要。每个数组声明 dtype、shape、unit、nbytes、sha256。连续小端 C 序原始字节参与摘要。回包原样关联请求，附请求控制区原文的 SHA-256 和输出状态。两处决策均无私有状态，输入及输出状态均取空字节串的 SHA-256。
-3. 宿主保留原请求。用 `read_response` 独立复核每个回包，并在采用结果前对按序的请求和回包调用 `validate_sequence`。检查完整覆盖、无重叠、同一来源摘要、同一几何和全局键唯一。错误抛出 ValueError。数组视图只读。缩小块不能改变结果，宿主仍须比对原始输入与不同分块的算法决策。
+1. 每条 `Packet` 包含 UTF-8 控制 JSON 字节串和以数组名称索引的原始字节串。先限制控制区不超过 16 KiB，调用 `buffer_lengths(control)` 核算请求或 `buffer_lengths(control, request=原请求)` 核算回包。只按返回的名称和长度读取，拒绝缺件、多件或尾随数据。每条消息的数值区合计不超过 16 MiB。每块 1 至 65,536 条，总数不超过 1,048,576，探头 1 至 256 个。这些是 v1 数据交换配额。PFS 提交时会预查回包字节数 `8 × R × (P + 1)`，包含全部份额及原行键。组交接和 PFS 权重超出单块配额可拆小再提交。聚簇必须一次提交完整源帧，超限拒绝，不能切成多个片段重试。
+2. 控制区包括 `protocol=mpdb-stage/1`、阶段、模式、阵列类型、32 位小写十六进制任务号、64 位小写十六进制输入摘要、从零开始的序号、半开区间、总数和空状态摘要。每个数组声明 dtype、shape、unit、nbytes、sha256。连续小端 C 序原始字节参与摘要。回包原样关联请求，附请求控制区原文的 SHA-256 和输出状态。已开放阶段均无私有状态，输入及输出状态均取空字节串的 SHA-256。
+3. 宿主保留原请求。用 `read_response` 独立复核每个回包，并在采用结果前对按序的请求和回包调用 `validate_sequence`。检查完整覆盖、无重叠、同一来源摘要、同一几何和全局键唯一。错误抛出 ValueError。数组视图只读。可分块阶段缩小块不能改变结果，宿主仍须比对原始输入与不同分块的算法决策。
 4. 校验范围限于协议和数值约束。它不签发执行权限，也不能据此认定算法质量、来源可信、真实接线或现场结果合格。
