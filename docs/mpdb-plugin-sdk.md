@@ -7,7 +7,7 @@
 | `cluster/1` 聚簇 | 预留 | 预留 |
 | `track/1` 跟踪 | 预留 | 预留 |
 | `taps/1` 组交接 | 受信策略与批量决策 | 预留 |
-| `pfs_weights/1` 权重 | 不适用 | 已定义批量决策 |
+| `pfs_weights/1` 权重 | 不适用 | 受信策略与批量决策 |
 | `evolve/1` 逐径演进 | 预留 | 预留 |
 
 `STAGE_CONTRACTS` 给出阶段版本，`PROFILES` 给出方案位置，`ENABLED` 仅列出可交换数据的两种组合。预留位置继续由宿主管理。未知版本、越界模式、额外字段、复数或对象数组均拒绝。协议及数组字典见 [contracts.py](../mimo_ota_simulator/mpdb_plugins/contracts.py)，可调用 `fields("taps/1", response=True)` 查看指定方向的名称、类型、单位和形状。
@@ -77,6 +77,18 @@ first = next(plans[24].blocks(128))
 `array_type` 沿用 ring、multi-ring、custom。宿主为有效入射场行生成全任务唯一的非负 int64 行键 `row_keys[R]`，同时保留源帧、链路和原始行的对应关系。输入 `direction[R,3]`、`probe_direction[P,3]` 为全局直角坐标下的来波及物理探头方向，向量长度与 1 的绝对偏差不超过 1e-12。探头按登记顺序排列。
 
 返回原行键及实数线性功率份额 `power_share[R,P]`。不得换序、出现负值或非有限数。每行和与 1 的绝对偏差不得超过 1e-12，不自动重归一。静默行恢复、帧间插值、开方、数字随机初相、极化关联及路径功率补偿由宿主处理。协议无实物探头相位字段。
+
+在完整引擎的 `synthesize_frame` 或 `plan_pfs` 上用 `weights=` 传入受信的 `Packet → Packet` 策略。默认仍用旧版高斯映射。每个有有效行的源帧对应一个独立任务，`weight_batch_size` 默认为 2048 行。源行号由宿主提供，不能自行重排。按帧校验全部回包后才进入路线。静默帧不发请求。
+
+```python
+from mimo_ota_simulator.mpdb_pfs import gaussian, synthesize_frame
+from mimo_ota_simulator.mpdb_plugins.weights import two_nearest
+
+original = synthesize_frame(target, chamber, seed=1200, weights=gaussian(chamber))
+example = synthesize_frame(target, chamber, seed=1200, weights=two_nearest)
+```
+
+`gaussian(chamber)` 只绑定原始探头角度和布局，逐块核对几何，沿用四候选和极点并列规则。独立 SDK 的 `weight_input` 只读方向和行键，`two_nearest` 用球面夹角反比分配。夹角不超过 1e-12 弧度视为重合，第二近边界在该容差内并列时按物理探头登记顺序取满两点。水平 16 探头、8° 单径应见探头 0、1 分得约 64.44% 和 35.56%。此例只检验策略生效。两者均由宿主保留入射场、数字初相与传播关系。算法版本需由上层另记，`mpdb_strict_pfs/1` 仅表示统计 PFS 方法，不能单独证明选了哪个策略。
 
 ## 接收与复核
 

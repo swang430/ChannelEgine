@@ -121,12 +121,12 @@ class _Frame:
     ports: tuple[set, ...]
 
     @classmethod
-    def prepare(cls, frame, chamber, source):
+    def prepare(cls, frame, chamber, source, policy):
         t = incident_target(frame, **source)
         ports = tuple(set() for _ in range(t.component.max(initial=-1) + 1))
         for c, k in zip(t.component, t.tx_index, strict=True):
             ports[c].add(k)
-        return cls(t, power_shares(t, chamber), ports)
+        return cls(t, power_shares(t, chamber, **policy), ports)
 
 
 def _stationary(link, points):
@@ -268,6 +268,8 @@ def plan_pfs(
     tx_angle_limit_deg,
     delay_limit_s,
     angle_limit_deg,
+    weights=None,
+    weight_batch_size=2048,
     **clock,
 ):
     """一次规划源场和随机状态索引。跨口和跨帧容差分别指定，时间规则沿用 plan_timeline。"""
@@ -278,6 +280,7 @@ def plan_pfs(
         "angle_limit_deg": tx_angle_limit_deg,
     }
     limits = {"delay_limit_s": delay_limit_s, "angle_limit_deg": angle_limit_deg}
+    policy = {"weights": weights, "weight_batch_size": weight_batch_size}
     maps = []
     previous = None
     tracks = None
@@ -287,10 +290,10 @@ def plan_pfs(
         nonlocal previous, tracks, count
         _adjacent(left, right)
         if previous is None:
-            previous = _Frame.prepare(left, chamber, source)
+            previous = _Frame.prepare(left, chamber, source, policy)
             count = len(previous.ports)
             tracks = np.arange(count, dtype=np.int64)
-        a, b = previous, _Frame.prepare(right, chamber, source)
+        a, b = previous, _Frame.prepare(right, chamber, source, policy)
         matching, conflicts, typed = _correspond(a, b, left, right, limits, stationary)
         # 首次出现顺序由源帧、分量最小源行给出。一个分量新增发射口仍取旧轨迹号。
         current = np.full(len(b.ports), -1, dtype=np.int64)
