@@ -90,6 +90,8 @@ def test_capabilities_and_stage_versions_are_closed():
     assert set(ENABLED) == {
         ("conducted_dynamic", "cluster/1"),
         ("ota_pfs", "cluster/1"),
+        ("conducted_dynamic", "track/1"),
+        ("ota_pfs", "track/1"),
         ("conducted_dynamic", "taps/1"),
         ("ota_pfs", "pfs_weights/1"),
     }
