@@ -7,6 +7,7 @@ from numbers import Integral, Real
 import numpy as np
 
 from .joint_cluster_response import associate_frames, reduce_link
+from .mpdb_plugins.cluster import SOURCES, decide_clusters
 from .port_evidence import _compare_active_members
 
 
@@ -35,10 +36,16 @@ def _identifier(value):
     return isinstance(value, Integral) and not isinstance(value, bool) and value >= 0
 
 
-def _read_rays(link, basis):
+def _read_rays(link, basis, *, raw=False):
     # 源行号对齐全表，-1 仅占据成员表未覆盖的行，不作为簇号参与计算。
     result = {}
     for key in ("row_ids", "labels", "h", *_GEOMETRY, "incident", "channel_type"):
+        if key == "labels" and raw:
+            if key in link:
+                raise ValueError("已有成员不能声明为未分组源行")
+            result[key] = np.full_like(result["row_ids"], -1)
+            result[key].flags.writeable = False
+            continue
         if key not in link:
             if key == "channel_type" or (key == "incident" and basis == "h"):
                 continue
@@ -180,12 +187,25 @@ def _port_list(ports):
 
 
 def track_frames(
-    frames, *, ports, grouping, delay_limit_s, angle_limit_deg, power_basis="h"
+    frames,
+    *,
+    ports,
+    grouping,
+    delay_limit_s,
+    angle_limit_deg,
+    power_basis="h",
+    cluster=None,
+    cluster_limit=24,
 ):
     """接收按帧排序的 (帧号, {(发, 收): 射线列})。原件与成员表同源性由导入端核实。"""
     keys = _port_list(ports)
-    if grouping not in ("reference_members", "supplied_members", "delay_bins"):
-        raise ValueError("分组来源未知")
+
+    if grouping not in SOURCES or (grouping == "source_rows" and cluster is None):
+        raise ValueError("分组来源未知或原始行未指定聚簇策略")
+    if (cluster is not None and not callable(cluster)) or (
+        cluster is None and (type(cluster_limit) is not int or cluster_limit != 24)
+    ):
+        raise ValueError("需要明确指定受信聚簇策略")
     if power_basis not in ("h", "incident"):
         raise ValueError("功率依据需要接收复响应或双极化入射场")
     limits = {"delay_limit_s": delay_limit_s, "angle_limit_deg": angle_limit_deg}
@@ -204,13 +224,25 @@ def track_frames(
             raise ValueError("源帧编号无效、重复或不连续")
         if _port_list(links) != keys:
             raise ValueError(f"帧 {index} 端口不完整或有多余端口")
-        result = {}
+        prepared = {}
         for port in keys:
-            rays = _read_rays(links[port], power_basis)
+            rays = _read_rays(links[port], power_basis, raw=grouping == "source_rows")
             row_ids = rays["row_ids"].tolist()
             if len(set(row_ids)) != len(row_ids) or not seen.isdisjoint(row_ids):
                 raise ValueError("源行号重复")
             seen.update(row_ids)
+            prepared[port] = rays
+        decisions = (
+            decide_clusters(
+                index, prepared, power_basis, grouping, cluster_limit, cluster
+            )
+            if cluster is not None
+            else None
+        )
+        result = {}
+        for port, rays in prepared.items():
+            if decisions is not None:
+                rays = dict(rays, labels=decisions[port][0])
             clusters, selected = _clusters(rays, power_basis)
             support = {
                 "grouping": grouping,
@@ -218,11 +250,24 @@ def track_frames(
                 "physical_identity": "unverified",
                 "unassigned_incident": None,
             }
+            if decisions is not None:
+                support.update(grouping="cluster/1", membership=decisions[port][1])
             if "incident" in rays:
                 missing = (rays["labels"] < 0) & (rays["incident"] != 0).any(axis=1)
                 support["unassigned_incident"] = rays["row_ids"][missing].tolist()
+            # 只有原成员或原来共用的时延区间可跨口查证。策略编号仅在本链路内使用。
+            if decisions is not None and grouping != "source_rows":
+                selected["labels"] = prepared[port]["labels"][rays["labels"] >= 0]
             if port == keys[0]:
                 reference = selected
+            elif grouping == "source_rows":
+                support.update(
+                    missing_reference=selected["row_ids"].tolist(),
+                    outside_limits=[],
+                    ambiguous=[],
+                    consistent=[],
+                    conflict=[],
+                )
             else:
                 support.update(_compare_active_members(selected, reference, **limits))
             tracks = {}

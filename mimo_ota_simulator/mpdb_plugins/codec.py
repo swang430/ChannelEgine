@@ -81,6 +81,8 @@ def _header(h: dict, expected: dict | None) -> None:
         or (h["profile"], h["stage"]) not in ENABLED
     ):
         raise ValueError("阶段、协议版本或模式未开放")
+    if h["stage"] == "cluster/1" and (h["start"] != 0 or h["stop"] != h["total"]):
+        raise ValueError("聚簇必须一次交换完整帧")
     if h["stage"] == "pfs_weights/1":
         if type(h["array_type"]) is not str or h["array_type"] not in ARRAY_TYPES:
             raise ValueError("阵列类型错误")
@@ -132,6 +134,7 @@ def _descriptors(h: dict, original: Batch | None) -> None:
             if (
                 type(n) is not int
                 or n < 0
+                or (axis == "rays" and n > MAX_RECORDS)
                 or (axis in ("left", "right", "pairs") and n > MAX_TAPS * records)
             ):
                 raise ValueError(f"{key} 维度超过配额")
@@ -239,7 +242,7 @@ def make_request(
     arrays: Arrays,
     array_type: str | None = None,
 ) -> Packet:
-    """宿主建立一个批次。两处首版接口均无跨块私有状态。"""
+    """宿主建立一个批次。"""
     meta = {
         "protocol": PROTOCOL,
         "stage": stage,

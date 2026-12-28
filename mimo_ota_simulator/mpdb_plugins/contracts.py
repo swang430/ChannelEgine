@@ -18,7 +18,14 @@ PROFILES = MappingProxyType(
         "ota_pfs": tuple(STAGE_CONTRACTS),
     }
 )
-ENABLED = frozenset({("conducted_dynamic", "taps/1"), ("ota_pfs", "pfs_weights/1")})
+ENABLED = frozenset(
+    {
+        ("conducted_dynamic", "cluster/1"),
+        ("ota_pfs", "cluster/1"),
+        ("conducted_dynamic", "taps/1"),
+        ("ota_pfs", "pfs_weights/1"),
+    }
+)
 ARRAY_TYPES = ("ring", "multi-ring", "custom")
 
 MAX_CONTROL = 16 * 1024
@@ -61,7 +68,22 @@ for side in ("left", "right"):
         }
     )
 
+_SOURCE = ("<i8", "index", ("rays",))
 _FIELDS = {
+    ("cluster/1", False): {
+        "port_keys": _PORTS,
+        "row_offsets": _OFFSETS,
+        "source_kind": ("<i8", "code", ("records",)),
+        "group_limit": ("<i8", "count", ("records",)),
+        "source_rows": _SOURCE,
+        "channel_type": ("<i8", "code", ("rays",)),
+        "source_group": _SOURCE,
+        "delay_s": ("<f8", "s", ("rays",)),
+        "arrival_deg": ("<f8", "deg", ("rays", 2)),
+        "departure_deg": ("<f8", "deg", ("rays", 2)),
+        "power": ("<f8", "linear_power", ("rays",)),
+    },
+    ("cluster/1", True): {"source_rows": _SOURCE, "local_group": _SOURCE},
     ("taps/1", False): _TAP_INPUT,
     ("taps/1", True): {
         "pair_offsets": _OFFSETS,

@@ -1,4 +1,4 @@
-"""传导交接与 PFS 功率份额的局部守恒检查，完全独立于具体算法。"""
+"""各阶段的局部守恒与归属检查，独立于具体算法。"""
 
 import itertools
 from collections.abc import Mapping
@@ -66,6 +66,53 @@ def _tap_output(a: Arrays, b: Arrays) -> None:
             raise ValueError(f"端口记录 {i} 的共同组必须保持原对应")
 
 
+def _cluster_inputs(a):
+    ports = a["port_keys"]
+    rows = a["source_rows"]
+    kinds = a["source_kind"]
+    limits = a["group_limit"]
+    if (
+        np.any(ports[:, 0] != ports[0, 0])
+        or np.any(kinds != kinds[0])
+        or not 0 <= kinds[0] <= 3
+    ):
+        raise ValueError("帧号或聚簇来源不一致")
+    if np.any((limits < 1) | (limits > MAX_TAPS)) or np.any(limits != limits[0]):
+        raise ValueError("同一帧需要一致的有效聚簇上限")
+    _offsets(a["row_offsets"], len(rows), len(rows))
+    if np.any(rows < 0) or len(np.unique(rows)) != len(rows):
+        raise ValueError("源行号重复或为负")
+    if (
+        np.any(a["channel_type"] < -1)
+        or np.any(a["delay_s"] < 0)
+        or np.any(a["power"] < 0)
+    ):
+        raise ValueError("类型码、时延或功率无效")
+    for key in ("arrival_deg", "departure_deg"):
+        az, zen = a[key].T
+        if np.any((az < 0) | (az >= 360) | (zen < 0) | (zen > 180)):
+            raise ValueError("方位角或天顶角越界")
+    prior = a["source_group"]
+    if np.any(prior < -1) or (
+        np.any(prior != -1) if kinds[0] == 0 else np.any(prior[a["power"] > 0] < 0)
+    ):
+        raise ValueError("缺少有效源行的成员依据或无表时携带了原簇号")
+
+
+def _cluster_output(a, b):
+    if not np.array_equal(b["source_rows"], a["source_rows"]):
+        raise ValueError("聚簇源行有遗漏、重复或错位")
+    labels = b["local_group"]
+    if np.any((labels < -1) | (labels >= MAX_TAPS)) or np.any(
+        (labels == -1) != (a["power"] == 0)
+    ):
+        raise ValueError("局部簇号越界，或有效行与静默行未一一对应")
+    for i, (start, end) in enumerate(itertools.pairwise(a["row_offsets"])):
+        local = labels[start:end]
+        if len(np.unique(local[local >= 0])) > a["group_limit"][i]:
+            raise ValueError("链路聚簇数超过上限")
+
+
 def record_keys(a: Arrays):
     if "row_keys" in a:
         return a["row_keys"].tolist()
@@ -78,7 +125,9 @@ def validate_decision(a: Arrays, b: Arrays | None = None) -> None:
         keys = a["row_keys"] if "row_keys" in a else a["port_keys"]
         if np.any(keys < 0) or len(set(record_keys(a))) != len(keys):
             raise ValueError("行键或段与端口组合重复或为负")
-        if "tap_limit" in a:
+        if "group_limit" in a:
+            _cluster_inputs(a)
+        elif "tap_limit" in a:
             _tap_inputs(a)
         else:
             for name in ("direction", "probe_direction"):
@@ -89,6 +138,9 @@ def validate_decision(a: Arrays, b: Arrays | None = None) -> None:
                     raise ValueError("来波和物理探头方向必须为单位向量")
         return
 
+    if "group_limit" in a:
+        _cluster_output(a, b)
+        return
     if "tap_limit" in a:
         _tap_output(a, b)
         return
