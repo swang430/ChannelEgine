@@ -1,6 +1,7 @@
 """动态统计 PFS。初相只按来波轨迹和物理探头分配，不随源行、发射口或分块改变。"""
 
 from collections import defaultdict
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 
 import numpy as np
@@ -8,6 +9,7 @@ import numpy as np
 from .mpdb_clock import SampleBlock, Timeline, plan_timeline
 from .mpdb_conducted import _fraction
 from .mpdb_evolution import _adjacent, _Edge, _ray_match, _times, _transition
+from .mpdb_evolve_stage import _frozen, freeze_assignments
 from .mpdb_incident import IncidentTarget, incident_target
 from .mpdb_pfs import METHOD, phase_stream, power_shares
 from .mpdb_tracking import attach_tracking, select_matches
@@ -56,7 +58,7 @@ class ProbeMap:
 @dataclass(frozen=True)
 class PfsBlock:
     sample: SampleBlock
-    mappings: dict[Port, ProbeMap]
+    mappings: Mapping[Port, ProbeMap]
     elapsed_s: np.ndarray
     phase_rad: np.ndarray
 
@@ -70,7 +72,7 @@ class PfsBlock:
 @dataclass(frozen=True)
 class PfsRoute:
     timeline: Timeline
-    mappings: tuple[dict[Port, ProbeMap], ...]
+    mappings: tuple[Mapping[Port, ProbeMap], ...]
     track_count: int
     num_probes: int
     method = METHOD
@@ -83,7 +85,10 @@ class PfsRoute:
         phases = independent_phases(
             phase_stream(seed), (self.track_count, self.num_probes), start=0.0
         )
-        phases.flags.writeable = False
+        if self.timeline.evolution_clock_sha256 is not None:
+            phases = _frozen(phases)
+        else:
+            phases.flags.writeable = False
         return PfsPlayback(self, int(seed), phases)
 
 
@@ -354,4 +359,6 @@ def plan_pfs(
         return links
 
     timeline = plan_timeline(frames, _connect=connect, **clock)
-    return PfsRoute(timeline, tuple(maps), count, chamber.num_probes)
+    return PfsRoute(
+        timeline, freeze_assignments(timeline, maps), count, chamber.num_probes
+    )
