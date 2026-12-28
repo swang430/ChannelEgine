@@ -1,6 +1,7 @@
 """下行传导的逐射线参考与同源固定成员基线。H 已含天线和载频相位。"""
 
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 import numpy as np
@@ -8,6 +9,7 @@ import numpy as np
 from .channel_comparison import _real
 from .mpdb_clock import Timeline, plan_timeline
 from .mpdb_evolution import _adjacent, _Edge, _ray_match, _times, _transition
+from .mpdb_evolve_stage import freeze_assignments
 from .mpdb_tracking import attach_tracking, select_matches
 from .mpdb_tracks import _coherent_sum, _needs_denser_input
 
@@ -25,7 +27,7 @@ class Members:
 @dataclass(frozen=True)
 class Conducted:
     timeline: Timeline
-    members: tuple[dict[tuple[int, int], Members], ...]
+    members: tuple[Mapping[tuple[int, int], Members], ...]
 
 
 @dataclass(frozen=True)
@@ -181,7 +183,7 @@ def plan_conducted(frames, *, delay_limit_s, angle_limit_deg, track=None, **cloc
         return links
 
     timeline = plan_timeline(frames, _connect=connect, **clock)
-    return Conducted(timeline, tuple(members))
+    return Conducted(timeline, freeze_assignments(timeline, members))
 
 
 def _sum(z):

@@ -1,4 +1,4 @@
-"""传导组交接。策略只接触端点统计，输出仍由宿主逐口复核。"""
+"""按用途指定组交接。策略只接触端点统计，输出仍由宿主逐口复核。"""
 
 from hashlib import sha256
 from itertools import pairwise
@@ -49,9 +49,9 @@ def _priority(pair):
     return (2 if right < 0 else 1), left
 
 
-def _identity(records):
+def _identity(records, profile):
     # 按单条记录编码。边界由两侧组数确定，与传输分块无关。
-    digest = sha256(b"conducted_dynamic/taps/1")
+    digest = sha256(f"{profile}/taps/1".encode())
     for key, limit, left, right in records:
         digest.update(pack("<6q", *key, limit, len(left), len(right)))
         for groups in (left, right):
@@ -83,8 +83,10 @@ def _arrays(rows):
     return a
 
 
-def decide_taps(records, strategy, batch_size):
+def decide_taps(records, strategy, batch_size, *, profile="conducted_dynamic"):
     """对整个计划逐批交换，先核对完整序列再返回交接对。"""
+    if type(profile) is not str or profile not in ("conducted_dynamic", "ota_pfs"):
+        raise ValueError("组交接需要明确传导或统计 PFS 用途")
     if not callable(strategy) or not 1 <= len(records) <= MAX_TOTAL:
         raise ValueError("需要受信的组交接策略和有效记录数")
     # 两侧各 24 组时，每条最多 1200 字节，另加首偏移量。
@@ -92,7 +94,7 @@ def decide_taps(records, strategy, batch_size):
         raise ValueError("组交接分块须为 1 至 8192 条")
     task = token_hex(16)
     try:
-        source = _identity(records)
+        source = _identity(records, profile)
     except StructError as exc:
         raise ValueError("段和端口编号超出 int64 范围") from exc
     decisions = []
@@ -102,7 +104,7 @@ def decide_taps(records, strategy, batch_size):
             rows = records[start : start + batch_size]
             packet = make_request(
                 stage="taps/1",
-                profile="conducted_dynamic",
+                profile=profile,
                 task_id=task,
                 input_sha256=source,
                 sequence=seq,

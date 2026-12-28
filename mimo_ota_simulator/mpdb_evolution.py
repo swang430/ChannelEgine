@@ -1,31 +1,16 @@
 """在同一次跟踪的两个源帧间演进。H 与双极化入射场均已含载频相位。"""
 
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass
 from numbers import Real
 
 import numpy as np
 
+from .mpdb_evolve_stage import EvolutionPlan, render_times
+from .mpdb_plugins.evolution_law import PathSamples, _Edge, _unit, calculate
 from .mpdb_tracking import TrackEvidence
 from .mpdb_tracks import TrackedFrame
-
-
-@dataclass(frozen=True)
-class PathSamples:
-    # 系数、瞬时频移按 (时刻, 轨迹, 分量) 排列。时延和生灭包络按 (时刻, 轨迹) 排列。
-    coefficients: np.ndarray
-    delay_s: np.ndarray
-    doppler_hz: np.ndarray
-    envelope: np.ndarray
-
-
-@dataclass(frozen=True)
-class _Edge:
-    coefficients: np.ndarray
-    delay_s: np.ndarray
-    doppler_hz: np.ndarray
-    rms_hz: np.ndarray
-    present: np.ndarray
 
 
 @dataclass(frozen=True)
@@ -39,51 +24,23 @@ class LinkTransition:
     residual_rad: np.ndarray
     anchored: bool = False
     tracking: TrackEvidence | None = None
+    evolution: EvolutionPlan | None = None
 
-    def sample(self, elapsed_s):
+    def sample(self, elapsed_s) -> PathSamples:
         """按段内秒数计算。对任意子区间都使用相同源锚点，不从上一块尾行起算。"""
         t = _times(elapsed_s)
         if t[0] < 0 or t[-1] > self.duration_s:
             raise ValueError("取样时刻超出当前源帧区段")
-        a, b = self.start, self.stop
-        u = t[:, None] / self.duration_s
-        s = u * u * (3 - 2 * u)
-        # 互补的功率权重，两端斜率为零。分量缺失的一端幅度为零。
-        fade_in = np.sin(np.pi / 2 * s)
-        fade_out = np.cos(np.pi / 2 * s)
-        fade_out[u == 1] = 0.0
-        envelope = np.where(~a.present, fade_in, np.where(~b.present, fade_out, 1.0))
-        magnitude = np.hypot(
-            fade_out[:, :, None] * abs(a.coefficients),
-            fade_in[:, :, None] * abs(b.coefficients),
+        if self.evolution is not None:
+            return render_times(self, t)
+        return calculate(
+            self.start,
+            self.stop,
+            self.duration_s,
+            self.residual_rad,
+            t,
+            anchored=self.anchored,
         )
-
-        # 线性频移积分一次。相位残差的平滑修正也贡献瞬时频移。
-        f0, f1 = a.doppler_hz, b.doppler_hz
-        fd = (1 - u) * f0 + u * f1
-        forward = t[:, None] * (f0 * 0.5 + fd * 0.5)
-        backward = (t[:, None] - self.duration_s) * (fd * 0.5 + f1 * 0.5)
-        origin = np.where(a.coefficients != 0, a.coefficients, b.coefficients)
-        cycles = np.where(
-            a.coefficients != 0, forward[:, :, None], backward[:, :, None]
-        )
-        rotation = 2 * np.pi * cycles
-        correction = s[:, :, None] * self.residual_rad
-        if self.anchored:
-            # 同频反相强径必须乘同一个旋转量。分别累加绝对角度会淹没相消后的弱径。
-            signal = magnitude * _unit(origin) * np.exp(1j * (rotation + correction))
-        else:
-            # 旧轨迹预览与归档回读共用原有的绝对相角运算顺序。
-            signal = magnitude * np.exp(1j * (np.angle(origin) + rotation + correction))
-        frequency = fd[:, :, None] + (6 * u * (1 - u))[:, :, None] * (
-            self.residual_rad / (2 * np.pi) / self.duration_s
-        )
-        delay = (1 - u) * a.delay_s + u * b.delay_s
-        if t[0] == 0:
-            signal[0] = a.coefficients
-        if t[-1] == self.duration_s:
-            signal[-1] = b.coefficients
-        return PathSamples(signal, delay, frequency, envelope)
 
 
 def _times(values):
@@ -124,10 +81,6 @@ def _link_transition(left, right, duration, components):
     keys = sorted(old.keys() | new.keys())
     a, b = _edge(keys, old, new, components), _edge(keys, new, old, components)
     return _transition(keys, right.events, a, b, duration)
-
-
-def _unit(z):
-    return np.divide(z, abs(z), out=np.zeros_like(z), where=z != 0)
 
 
 def _transition(keys, events, a, b, duration, *, anchored=False):
@@ -203,7 +156,7 @@ class Segment:
     right_frame: int
     start_s: float
     stop_s: float
-    links: dict[tuple[int, int], LinkTransition]
+    links: Mapping[tuple[int, int], LinkTransition]
 
 
 def iter_evolution(frames, times_s):

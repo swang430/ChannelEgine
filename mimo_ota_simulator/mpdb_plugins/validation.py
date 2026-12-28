@@ -6,6 +6,7 @@ from collections.abc import Mapping
 import numpy as np
 
 from .contracts import MAX_TAPS
+from .evolve_checks import evolution_input, evolution_output
 from .track_checks import track_inputs, track_output
 
 Arrays = Mapping[str, np.ndarray]
@@ -35,7 +36,7 @@ def _groups(a: Arrays, side: str, i: int) -> set[int]:
 def _tap_inputs(a: Arrays) -> None:
     k = a["tap_limit"]
     if np.any((k < 1) | (k > MAX_TAPS)):
-        raise ValueError("传导端口预算应在 1 至 24 之间")
+        raise ValueError("端口预算应在 1 至 24 之间")
     for side in ("left", "right"):
         group = a[side + "_group_id"]
         _offsets(a[side + "_offsets"], len(group), k)
@@ -122,6 +123,12 @@ def record_keys(a: Arrays):
 
 def validate_decision(a: Arrays, b: Arrays | None = None) -> None:
     """在字段、类型、形状、数值有限性已检查后调用。a 来自宿主，b 为对应回包。"""
+    if "elapsed_s" in a:
+        if b is None:
+            evolution_input(a)
+        else:
+            evolution_output(a, b)
+        return
     if b is None:
         keys = a["row_keys"] if "row_keys" in a else a["port_keys"]
         if np.any(keys < 0) or len(set(record_keys(a))) != len(keys):

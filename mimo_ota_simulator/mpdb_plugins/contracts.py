@@ -25,6 +25,9 @@ ENABLED = frozenset(
         ("conducted_dynamic", "track/1"),
         ("ota_pfs", "track/1"),
         ("conducted_dynamic", "taps/1"),
+        ("ota_pfs", "taps/1"),
+        ("conducted_dynamic", "evolve/1"),
+        ("ota_pfs", "evolve/1"),
         ("ota_pfs", "pfs_weights/1"),
     }
 )
@@ -71,7 +74,33 @@ for side in ("left", "right"):
     )
 
 _SOURCE = ("<i8", "index", ("rays",))
+_EVOLVE_COMMON = {
+    "track_ids": ("<i8", "index", ("paths",)),
+    "blend": ("<f8", "fraction", ("paths", 3)),
+    "elapsed_s": ("<f8", "s", ("samples",)),
+}
 _FIELDS = {
+    ("evolve/1", False): {
+        **_EVOLVE_COMMON,
+        "port_keys": ("<i8", "index", (1, 3)),
+        "duration_s": ("<f8", "s", (1,)),
+        "bandwidth_hz": ("<f8", "Hz", (1,)),
+        "present": ("<i8", "flag", ("paths", 2)),
+        "edge_delay_s": ("<f8", "s", ("paths", 2)),
+        "edge_frequency_hz": ("<f8", "Hz", ("paths", 2)),
+        "edge_re": ("<f8", "field", ("paths", 2, "components")),
+        "edge_im": ("<f8", "field", ("paths", 2, "components")),
+        "residual_rad": ("<f8", "rad", ("paths", "components")),
+    },
+    ("evolve/1", True): {
+        **_EVOLVE_COMMON,
+        "bound_hz": ("<f8", "Hz", (2,)),
+        "delay_s": ("<f8", "s", ("samples", "paths")),
+        "envelope": ("<f8", "amplitude", ("samples", "paths")),
+        "re": ("<f8", "field", ("samples", "paths", "components")),
+        "im": ("<f8", "field", ("samples", "paths", "components")),
+        "doppler_hz": ("<f8", "Hz", ("samples", "paths", "components")),
+    },
     ("cluster/1", False): {
         "port_keys": _PORTS,
         "row_offsets": _OFFSETS,

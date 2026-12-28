@@ -4,10 +4,14 @@ import math
 from bisect import bisect_left
 from dataclasses import dataclass, replace
 from numbers import Integral, Real
+from types import MappingProxyType
 
 import numpy as np
 
 from .mpdb_evolution import PathSamples, Segment, _times, connect_frames
+from .mpdb_evolve_stage import EvolutionStream, check_grid, freeze_grid, plan_evolution
+from .mpdb_plugins.contracts import MAX_RECORDS
+from .mpdb_plugins.evolution_law import bounds
 from .mpdb_tracks import _clusters, _identifier
 from .port_evidence import _directions
 
@@ -55,15 +59,19 @@ class Timeline:
     rows: int
     rate_hz: float
     limitations: tuple[str, ...]
+    evolution_clock_sha256: str | None = None
 
     def dense(self):
         """加密时整条时间轴同时加倍。原网格等于加密网格的偶数行。"""
-        return replace(
+        check_grid(self)
+        result = replace(
             self, rows=2 * self.rows, rate_hz=_rate(2 * self.rows, self.duration_s)
         )
+        return freeze_grid(result) if self.evolution_clock_sha256 else result
 
     def row_ranges(self):
         """逐段返回段号、首行、开区间末行。可在分配采样数组前精确估算各端口字节数。"""
+        check_grid(self)
         return _row_ranges(self.segments, self.rows, self.rate_hz)
 
     def blocks(self, max_rows):
@@ -73,8 +81,30 @@ class Timeline:
             or max_rows <= 0
         ):
             raise ValueError("每块行数须为正整数")
+        cursor = ordinal = 0
         for index, first, stop in self.row_ranges():
+            if (
+                index != ordinal
+                or index >= len(self.segments)
+                or first != cursor
+                or not first < stop <= self.rows
+            ):
+                raise ValueError("演进区段或全程行号遗漏、重复或倒序")
             segment = self.segments[index]
+            if (
+                first / self.rate_hz < segment.start_s
+                or (stop - 1) / self.rate_hz >= segment.stop_s
+            ):
+                raise ValueError("演进采样行不在当前源帧区段内")
+            cursor = stop
+            ordinal += 1
+            streams = {
+                k: EvolutionStream(
+                    v, stop - first, self.evolution_clock_sha256.encode()
+                )
+                for k, v in segment.links.items()
+                if v.evolution is not None
+            }
             for row in range(first, stop, int(max_rows)):
                 times = (
                     np.arange(row, min(row + int(max_rows), stop), dtype=float)
@@ -85,8 +115,17 @@ class Timeline:
                     row,
                     index,
                     times,
-                    {k: v.sample(elapsed) for k, v in segment.links.items()},
+                    {
+                        k: streams[k].render(elapsed)
+                        if k in streams
+                        else v.sample(elapsed)
+                        for k, v in segment.links.items()
+                    },
                 )
+            for stream in streams.values():
+                stream.finish()
+        if cursor != self.rows or ordinal != len(self.segments):
+            raise ValueError("演进缺少完整区段或尾行")
 
 
 def _row_ranges(segments, rows, rate):
@@ -149,22 +188,15 @@ def _project(frame, velocity, carrier):
 
 
 def _peaks(transition, bandwidth):
-    a, b = transition.start, transition.stop
-    duration = transition.duration_s
-    active = (a.coefficients != 0) | (b.coefficients != 0)
-    f0, f1 = a.doppler_hz[:, None], b.doppler_hz[:, None]
-    # z = 2u-1。瞬时频移 = 中值 + 半差*z + 修正峰值*(1-z²)。
-    # 同时检查两端和段内驻点，不能用离散采样中碰巧出现的最大值估计更新率。
-    half = f1 * 0.5 - f0 * 0.5
-    correction = 1.5 * transition.residual_rad / (2 * np.pi) / duration
-    z = np.zeros_like(correction)
-    np.divide(half * 0.5, correction, out=z, where=abs(half * 0.5) < abs(correction))
-    vertex = f0 * 0.5 + f1 * 0.5 + half * z + correction * (1 - z * z)
-    peak = np.maximum(np.maximum(abs(f0), abs(f1)), abs(vertex))
-    # 在 ±B/2 频偏，相位还包含 -2πΔf τ(t)，只在更新率估算中计入其导数。
-    slope = abs(b.delay_s - a.delay_s) * (bandwidth * 0.5) / duration
-    return float(peak[active].max(initial=0)), float(
-        (peak + slope[:, None])[active].max(initial=0)
+    if transition.evolution is not None:
+        law = transition.evolution
+        return law.peak_doppler_hz, law.peak_band_hz
+    return bounds(
+        transition.start,
+        transition.stop,
+        transition.duration_s,
+        transition.residual_rad,
+        bandwidth,
     )
 
 
@@ -209,6 +241,8 @@ def _plan_segment(
     bandwidth,
     limitations,
     connect,
+    evolve,
+    evolve_block_rows,
 ):
     duration = stop - start
     velocity = None
@@ -247,6 +281,14 @@ def _plan_segment(
             k: replace(t, residual_rad=np.zeros_like(t.residual_rad))
             for k, t in links.items()
         }
+    if evolve is not None:
+        profile = "conducted_dynamic" if a.power_basis == "h" else "ota_pfs"
+        links = {
+            port: plan_evolution(
+                link, a.frame_id, port, bandwidth, profile, evolve, evolve_block_rows
+            )
+            for port, link in links.items()
+        }
     peaks = [_peaks(t, bandwidth) for t in links.values()]
     limit = None
     if velocity is not None and environment == "static":
@@ -258,7 +300,7 @@ def _plan_segment(
         b.frame_id,
         start,
         stop,
-        links,
+        MappingProxyType(links) if evolve is not None else links,
         motion,
         tuple(float(v) for v in velocity) if velocity is not None else None,
         max(v[0] for v in peaks),
@@ -284,8 +326,17 @@ def plan_timeline(
     speed_m_s=None,
     minimum_rate_hz=None,
     _connect=None,
+    evolve=None,
+    evolve_block_rows=128,
 ):
     """输入采用调用方已核对且归零的秒值。只有明确的静态环境才按运动重算频移。"""
+    if (
+        type(evolve_block_rows) is not int
+        or not 1 <= evolve_block_rows <= MAX_RECORDS
+        or (evolve is None and evolve_block_rows != 128)
+        or (evolve is not None and (not callable(evolve) or _connect is None))
+    ):
+        raise ValueError("逐径演进需要明确的策略、逐径入口和有效分块行数")
     carrier = _positive(carrier_hz, "载频")
     bandwidth = _positive(bandwidth_hz, "带宽")
     if clock not in ("source", _SPEED, _SEGMENTS):
@@ -323,6 +374,8 @@ def plan_timeline(
                     bandwidth,
                     limitations,
                     _connect,
+                    evolve,
+                    evolve_block_rows,
                 )
             )
         previous = frame
@@ -349,7 +402,7 @@ def plan_timeline(
             break
         rows += step
         step *= 2
-    return Timeline(
+    timeline = Timeline(
         tuple(segments),
         clock,
         environment,
@@ -363,3 +416,4 @@ def plan_timeline(
         rate,
         tuple(sorted(limitations)),
     )
+    return freeze_grid(timeline) if evolve is not None else timeline

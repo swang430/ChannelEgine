@@ -69,6 +69,15 @@ def _load(control: bytes) -> dict:
         raise ValueError("控制消息不是有效的 UTF-8 JSON 对象") from exc
 
 
+def _state(h, cursor):
+    # 绝对时刻演进。唯一跨块状态是同一固定输入和时钟中下一行的下标。
+    if h["stage"] != "evolve/1" or cursor == 0:
+        return EMPTY_STATE
+    return _digest(
+        f"evolve/1/{h['task_id']}/{h['profile']}/{h['input_sha256']}/{h['total']}/{cursor}".encode()
+    )
+
+
 def _header(h: dict, expected: dict | None) -> None:
     if type(h) is not dict or h.keys() != (
         _COMMON | {"arrays"} | (_REPLY if expected is not None else set())
@@ -90,12 +99,8 @@ def _header(h: dict, expected: dict | None) -> None:
             raise ValueError("阵列类型错误")
     elif h["array_type"] is not None:
         raise ValueError("阵列类型错误")
-    if (
-        not _hex(h["task_id"], 32)
-        or not _hex(h["input_sha256"])
-        or h["state_in_sha256"] != EMPTY_STATE
-    ):
-        raise ValueError("任务标识、输入摘要或空状态错误")
+    if not _hex(h["task_id"], 32) or not _hex(h["input_sha256"]):
+        raise ValueError("任务标识或输入摘要错误")
     if any(type(h[k]) is not int for k in ("start", "stop", "sequence", "total")):
         raise ValueError("序号和范围必须为整数")
     start, stop, seq = h["start"], h["stop"], h["sequence"]
@@ -105,6 +110,8 @@ def _header(h: dict, expected: dict | None) -> None:
         and start <= seq * MAX_RECORDS
     ):
         raise ValueError("序号、块范围或总数越界")
+    if h["state_in_sha256"] != _state(h, start):
+        raise ValueError("输入状态或下一行位置错误")
     if expected is not None and any(h[k] != v for k, v in expected.items()):
         raise ValueError("回包与请求身份或状态不一致")
 
@@ -120,6 +127,13 @@ def _descriptors(h: dict, original: Batch | None) -> None:
         dims["rays"] = len(original.arrays["source_rows"])
     if original is not None and "probe_direction" in original.arrays:
         dims["probes"] = len(original.arrays["probe_direction"])
+    if h["stage"] == "evolve/1":
+        dims["components"] = 1 if h["profile"] == "conducted_dynamic" else 2
+        if original is not None:
+            dims.update(
+                paths=len(original.arrays["track_ids"]),
+                samples=len(original.arrays["elapsed_s"]),
+            )
     size = 0
     for key, (dtype, unit, axes) in spec.items():
         d = declarations[key]
@@ -138,7 +152,7 @@ def _descriptors(h: dict, original: Batch | None) -> None:
             if (
                 type(n) is not int
                 or n < 0
-                or (axis == "rays" and n > MAX_RECORDS)
+                or (axis in ("rays", "paths", "samples") and n > MAX_RECORDS)
                 or (axis in ("left", "right", "pairs") and n > MAX_TAPS * records)
             ):
                 raise ValueError(f"{key} 维度超过配额")
@@ -151,6 +165,17 @@ def _descriptors(h: dict, original: Batch | None) -> None:
         size += length
         if type(d["nbytes"]) is not int or d["nbytes"] != length or size > MAX_BYTES:
             raise ValueError(f"{key} 字节数错误或整包超出配额")
+
+    if h["stage"] == "evolve/1":
+        count = dims["samples"]
+        if (count == 0 and h["total"] != 1) or (count != 0 and count != records):
+            raise ValueError("演进的实际时刻数量与块范围不一致")
+        # 回包带轨迹号、三列曲线、两个上界、时刻及逐径复量、时延、包络和瞬时频移。
+        from .evolve_checks import render_limit
+
+        limit = render_limit(dims["paths"], dims["components"])
+        if count > limit or h["start"] > h["sequence"] * limit:
+            raise ValueError("演进结果将超过单块配额，请缩小块")
 
     # 权重数值区可能比输入大得多。请求必须为每个份额及返回的行键留足空间。
     if original is None and h["stage"] == "pfs_weights/1":
@@ -260,6 +285,8 @@ def make_request(
         "array_type": array_type,
         "state_in_sha256": EMPTY_STATE,
     }
+    if type(stage) is str and stage == "evolve/1" and type(start) is int:
+        meta["state_in_sha256"] = _state(meta, start)
     return _encode(meta, arrays, None, None)
 
 
@@ -270,7 +297,7 @@ def read_request(request: Packet) -> Batch:
 def _reply_identity(request: Packet, original: Batch) -> dict:
     return {k: original.header[k] for k in _COMMON} | {
         "request_sha256": _digest(request.control),
-        "state_out_sha256": EMPTY_STATE,
+        "state_out_sha256": _state(original.header, original.header["stop"]),
     }
 
 
@@ -293,7 +320,24 @@ def buffer_lengths(control: bytes, *, request: Packet | None = None) -> dict[str
 def read_response(request: Packet, response: Packet) -> Batch:
     """宿主以保留的原请求复核回包。无需信任对方使用过本 SDK。"""
     original = read_request(request)
-    return _decode(response, original, _reply_identity(request, original))
+    return _read_reply(request, original, response)[0]
+
+
+def _read_reply(request, original, response):
+    batch = _decode(response, original, _reply_identity(request, original))
+    if original.header["stage"] == "evolve/1":
+        from .evolve_checks import verify_samples
+
+        return batch, verify_samples(original.arrays, batch.arrays)
+    return batch, None
+
+
+def read_evolution(request: Packet, response: Packet):
+    """同时保留实际回包与按已验证参数复算的宿主数值，避免末位差改变相消或排槽。"""
+    original = read_request(request)
+    if original.header["stage"] != "evolve/1":
+        raise ValueError("需要逐径演进请求")
+    return _read_reply(request, original, response)
 
 
 def validate_sequence(exchanges: Iterable[tuple[Packet, Packet]]) -> int:
@@ -301,10 +345,25 @@ def validate_sequence(exchanges: Iterable[tuple[Packet, Packet]]) -> int:
     cursor = 0
     identity = None
     seen = set()
+    last_time = None
     for sequence, (request, response) in enumerate(exchanges):
         batch = read_request(request)
         h = batch.header
         geometry = h["arrays"].get("probe_direction", {}).get("sha256")
+        evolving = h["stage"] == "evolve/1"
+        if evolving:
+            geometry = tuple(
+                sorted(
+                    (key, d["sha256"])
+                    for key, d in h["arrays"].items()
+                    if key != "elapsed_s"
+                )
+            )
+            t = batch.arrays["elapsed_s"]
+            if len(t):
+                if last_time is not None and t[0] <= last_time:
+                    raise ValueError("跨块演进时刻重复或倒序")
+                last_time = t[-1]
         current = (
             h["task_id"],
             h["input_sha256"],
@@ -318,11 +377,11 @@ def validate_sequence(exchanges: Iterable[tuple[Packet, Packet]]) -> int:
             identity = current
         if current != identity or h["sequence"] != sequence or h["start"] != cursor:
             raise ValueError("任务、几何或块顺序不一致")
-        keys = record_keys(batch.arrays)
+        keys = [] if evolving else record_keys(batch.arrays)
         if not seen.isdisjoint(keys):
             raise ValueError("跨块记录键重复")
         seen.update(keys)
-        _decode(response, batch, _reply_identity(request, batch))
+        _read_reply(request, batch, response)
         cursor = h["stop"]
     if identity is None or cursor != identity[-1]:
         raise ValueError("交换批次为空或未覆盖全部记录")
