@@ -24,6 +24,19 @@ def angular_weights(
     incident=False,
 ):
     """物理探头上的高斯权重。标准模型逐簇调用，入射场按真实射线批量调用。"""
+    return _angular_weights(
+        *probe_angles(chamber),
+        azimuth_deg,
+        zenith_deg,
+        spread_az_deg,
+        spread_zenith_deg,
+        count,
+        incident=incident,
+    )
+
+
+def probe_angles(chamber):
+    """保留原始角度精度，供标准模型和 MPDB 统计 PFS 共用。"""
     n = chamber.num_probes
     if chamber.probe_positions is not None:
         az = np.deg2rad([p.azimuth_deg for p in chamber.probe_positions])
@@ -31,6 +44,21 @@ def angular_weights(
     else:
         az = np.linspace(0, 2 * np.pi, n, endpoint=False)
         el = np.zeros(n)
+    return az, el
+
+
+def _angular_weights(
+    az,
+    el,
+    azimuth_deg,
+    zenith_deg,
+    spread_az_deg,
+    spread_zenith_deg,
+    count,
+    *,
+    incident,
+):
+    n = len(az)
     # 两个方向均保留原有的平均探头间距下限，水平环阵无需额外展开子径。
     floor = 2 * np.pi / n / 1.5
     sigma_az = max(np.deg2rad(spread_az_deg), floor)
