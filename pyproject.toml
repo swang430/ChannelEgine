@@ -22,4 +22,4 @@ dependencies = [
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["channel_model_38901*" ]
+include = ["channel_model_38901*", "mimo_ota_simulator.mpdb_plugins"]
