@@ -18,14 +18,19 @@ def _budgets(values):
     return budgets
 
 
-def plan_slot_budgets(model, *, budgets=(24,)):
+def plan_slot_budgets(model, *, budgets=(24,), taps=None, tap_batch_size=1024):
     """逐个预算规划整条传导路线。先核对所有源帧和端口，再按块计算各行。"""
     from .mpdb_slots import build_schedule
 
     limits = _budgets(budgets)
     if max(limits) > 24:
         raise ValueError("动态传导研发预算上限为 24 个设备槽位")
-    return {limit: build_schedule(model, limit) for limit in limits}
+    # 先核对最小预算，避免最后一档超限时已发出前一档的交接请求。
+    plans = {
+        limit: build_schedule(model, limit, taps=taps, tap_batch_size=tap_batch_size)
+        for limit in (sorted(limits) if taps is not None else limits)
+    }
+    return {limit: plans[limit] for limit in limits}
 
 
 def compare_tap_budgets(paths, offsets_hz, port_pairs, *, budgets=(24,26,31),

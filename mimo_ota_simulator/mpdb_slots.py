@@ -151,6 +151,8 @@ class Schedule:
 
 def _groups(ids, edge, frame, port, limit):
     groups = np.unique(ids[ids >= 0])
+    if len(groups) and int(groups[-1]) > np.iinfo(np.int64).max:
+        raise ValueError("组号超出非负 int64 范围")
     if len(groups) > limit:
         raise ValueError(
             f"第 {frame} 帧发射口 {port[0]} 接收口 {port[1]} 有 {len(groups)} 组，超过预算 {limit}"
@@ -178,9 +180,12 @@ def _handoff(a, b, limit):
         y, t1 = np.array([b[k] for k in new]).T
         small = np.minimum(x[:, None], y)
         large = np.maximum(x[:, None], y)
-        gain = small / np.hypot(1, small / large)
+        ratio = np.divide(
+            small, large, out=np.zeros_like(small, dtype=float), where=large > 0
+        )
+        gain = small / np.hypot(1, ratio)
         span = max(t0.max(), t1.max())
-        cost = (gain / gain.max() * ((t0[:, None] - t1) / (span or 1))) ** 2
+        cost = (gain / (gain.max() or 1) * ((t0[:, None] - t1) / (span or 1))) ** 2
         padded = np.pad(cost, ((0, 0), (0, len(old) - needed)), constant_values=-1)
         ii, jj = linear_sum_assignment(padded)
         joined = [(old[i], new[j]) for i, j in zip(ii, jj, strict=True) if j < len(new)]
@@ -190,11 +195,38 @@ def _handoff(a, b, limit):
     return pairs + [(k, -1) for k in old] + [(-1, k) for k in new]
 
 
-def _allocate(members, segment, port, limit):
-    link = segment.links[port]
-    a = _groups(members.left_groups, link.start, segment.left_frame, port, limit)
-    b = _groups(members.right_groups, link.stop, segment.right_frame, port, limit)
-    pairs = _handoff(a, b, limit)
+def _decide(request, *, equal):
+    from .mpdb_plugins import make_response
+    from .mpdb_plugins.taps import iter_groups
+
+    offsets = [0]
+    pairs = []
+    for left, right, limit in iter_groups(request):
+        if equal:
+            left = {k: (1.0, x[1]) for k, x in left.items()}
+            right = {k: (1.0, x[1]) for k, x in right.items()}
+        pairs.extend(_handoff(left, right, limit))
+        offsets.append(len(pairs))
+    return make_response(
+        request,
+        {
+            "pair_offsets": np.asarray(offsets, dtype="<i8"),
+            "pairs": np.asarray(pairs, dtype="<i8").reshape(-1, 2),
+        },
+    )
+
+
+def weighted(request):
+    """现有幅度加权时延代价。"""
+    return _decide(request, equal=False)
+
+
+def delay_only(request):
+    """仅用于鉴别。选择交接时令各组等幅，宿主渲染仍用实际复量。"""
+    return _decide(request, equal=True)
+
+
+def _allocate(members, a, b, pairs):
     left = np.array([i for i, _ in pairs], np.int64)
     right = np.array([j for _, j in pairs], np.int64)
 
@@ -274,22 +306,36 @@ def _validate(m, link, previous):
     return endpoints[1]
 
 
-def build_schedule(model: Conducted, limit: int):
+def build_schedule(model: Conducted, limit: int, *, taps=None, tap_batch_size=1024):
     """先检验每段两端的组数，单端超限不能靠截断生成。"""
     if type(limit) is not int or not 1 <= limit <= 24:
         raise ValueError("动态传导预算必须是 1 至 24 之间的整数")
-    plans = []
+    records = []
+    plans = [{} for _ in model.members]
     previous = {}
-    for seg, pairs in zip(model.timeline.segments, model.members, strict=True):
+    for index, (seg, pairs) in enumerate(
+        zip(model.timeline.segments, model.members, strict=True)
+    ):
         if seg.links.keys() != pairs.keys() or (
             previous and pairs.keys() != previous.keys()
         ):
             raise ValueError("端口和分组依据不一致")
         for port, members in pairs.items():
             previous[port] = _validate(members, seg.links[port], previous.get(port))
-        plans.append(
-            {port: _allocate(m, seg, port, limit) for port, m in pairs.items()}
-        )
+            link = seg.links[port]
+            a = _groups(members.left_groups, link.start, seg.left_frame, port, limit)
+            b = _groups(members.right_groups, link.stop, seg.right_frame, port, limit)
+            if taps is None:
+                plans[index][port] = _allocate(members, a, b, _handoff(a, b, limit))
+            else:
+                records.append(((index, *port), limit, a, b))
+    if taps is not None:
+        from .mpdb_plugins.taps import decide_taps
+
+        decisions = decide_taps(records, taps, tap_batch_size)
+        for ((index, tx, rx), _, a, b), pairs in zip(records, decisions, strict=True):
+            port = (tx, rx)
+            plans[index][port] = _allocate(model.members[index][port], a, b, pairs)
     for port in previous:
         _reserve(plans, port, limit)
     return Schedule(model.timeline, limit, tuple(plans))

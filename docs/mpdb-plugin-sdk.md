@@ -6,7 +6,7 @@
 |---|---|---|
 | `cluster/1` 聚簇 | 预留 | 预留 |
 | `track/1` 跟踪 | 预留 | 预留 |
-| `taps/1` 组交接 | 已定义批量决策 | 预留 |
+| `taps/1` 组交接 | 受信策略与批量决策 | 预留 |
 | `pfs_weights/1` 权重 | 不适用 | 已定义批量决策 |
 | `evolve/1` 逐径演进 | 预留 | 预留 |
 
@@ -53,6 +53,24 @@ assert read_response(request, reply).arrays["power_share"][0, 0] == 1
 | 返回 `pair_offsets`, `pairs` | [B+1] 与 [N,2]。左右组号按原端口记录分区，每条记录交接数 ≤K |
 
 两端都在的组按原号配对。其余每个输入组在所属一侧恰好出现一次，可用 −1 表示缺一侧。双缺侧非法。零幅组仍有身份。两侧都为空的静默记录返回空区间。预留、空槽补齐、相同时延排序与切换仍由宿主完成。
+
+### 传导的受信调用
+
+本节的预算规划、内置策略和渲染需要完整的 ChannelEgine 源码环境。单独安装 wheel 可使用阶段协议、`mpdb_plugins.taps.iter_groups` 和批量交换，无需宿主或设备。
+
+在已有的动态传导模型 `model` 上，调用方可显式传入[受信交接策略](../mimo_ota_simulator/mpdb_slots.py)。该接口只接收已由宿主选定的可调用对象，不加载用户代码或路径。已有调用不传策略时继续直接使用原加权决策。
+
+```python
+from mimo_ota_simulator.tap_budget import plan_slot_budgets
+from mimo_ota_simulator.mpdb_slots import weighted, delay_only
+
+plans = plan_slot_budgets(model, budgets=(24,), taps=weighted, tap_batch_size=128)
+first = next(plans[24].blocks(128))
+```
+
+- `weighted` 经阶段数据接口复用原有幅度加权时延代价。`delay_only` 仅用于鉴别，在决策时取等幅，宿主仍按真实传播量合成。两槽示例见[端到端测试](../tests/test_mpdb_plugin_taps.py)。两种方案不改变参考射线、时间、跟踪、成员、设备槽号排序或写出规则。
+- 每档预算独立请求，按最小预算先检查，结果按调用方指定的预算顺序返回。每条记录以从零开始的段序号、原发射和接收端口编号定位。批次大小为 1 至 8192 条，默认 1024。每次任务重新分配请求编号。输入摘要覆盖按序的记录键、预算、两侧组数和各组编号、实际幅度、时延，与分块方式无关。
+- 受信策略接受 `Packet` 并返回同一请求对应的 `Packet`。[宿主适配器](../mimo_ota_simulator/mpdb_plugins/taps.py)逐块校验后按共同组、交接组、左单侧、右单侧归序，同类按有效组号升序。改变回包行序不会改变预留时延。复用别的任务或端口的回包、漏组、重复、拆散共同组、超预算或缺少回包均停止规划，不切回其他算法。设备上限、实际非零数和零幅数可由 `first.taps[port].usage` 核对。预留的时延另见各段对应端口的 `reserved`。
 
 ## 统计 PFS 功率份额
 
