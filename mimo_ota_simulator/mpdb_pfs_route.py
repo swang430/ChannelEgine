@@ -10,6 +10,7 @@ from .mpdb_conducted import _fraction
 from .mpdb_evolution import _adjacent, _Edge, _ray_match, _times, _transition
 from .mpdb_incident import IncidentTarget, incident_target
 from .mpdb_pfs import METHOD, phase_stream, power_shares
+from .mpdb_tracking import attach_tracking, select_matches
 from .mpdb_tracks import _identifier, _needs_denser_input
 from .probe_mapping import independent_phases
 
@@ -138,12 +139,13 @@ def _stationary(link, points):
     return order, [c[order] for c in cols]
 
 
-def _correspond(a, b, left, right, limits, stationary):
+def _correspond(a, b, left, right, limits, stationary, *, duration, tracks, track):
     """先逐口匹配，再要求同一分量在所有同时出现的口上一致。"""
     pairs = defaultdict(set)
     outgoing = defaultdict(set)
     incoming = defaultdict(set)
     typed = {}
+    proposals = {}
     for k, tx in enumerate(a.target.transmitters):
         port = (tx, a.target.receiver)
         l, r = left.links[port], right.links[port]
@@ -160,6 +162,23 @@ def _correspond(a, b, left, right, limits, stationary):
             ri, rc = _stationary(r, y[0])
             if all(np.array_equal(m, n) for m, n in zip(lc, rc, strict=True)):
                 i, j = li, ri
+        if track is not None:
+            first = a.target.component[np.searchsorted(a.target.row_ids, x[2])]
+            last = b.target.component[np.searchsorted(b.target.row_ids, y[2])]
+            i, j, proposals[port] = select_matches(
+                track,
+                left.frame_id,
+                port,
+                (l, r),
+                (x, y),
+                (i, j, typed[port]),
+                duration=duration,
+                stationary=stationary,
+                incident=True,
+                previous=tracks[first],
+                components=(first, last),
+                **limits,
+            )
         prev = a.target.component[np.searchsorted(a.target.row_ids, x[2][i])]
         curr = b.target.component[np.searchsorted(b.target.row_ids, y[2][j])]
         for m, n in zip(prev, curr, strict=True):
@@ -178,7 +197,7 @@ def _correspond(a, b, left, right, limits, stationary):
         else:
             for k in common:
                 conflicts[k] += 1
-    return accepted, conflicts, typed
+    return accepted, conflicts, typed, proposals
 
 
 @dataclass(frozen=True)
@@ -268,6 +287,7 @@ def plan_pfs(
     tx_angle_limit_deg,
     delay_limit_s,
     angle_limit_deg,
+    track=None,
     weights=None,
     weight_batch_size=2048,
     **clock,
@@ -294,7 +314,17 @@ def plan_pfs(
             count = len(previous.ports)
             tracks = np.arange(count, dtype=np.int64)
         a, b = previous, _Frame.prepare(right, chamber, source, policy)
-        matching, conflicts, typed = _correspond(a, b, left, right, limits, stationary)
+        matching, conflicts, typed, proposals = _correspond(
+            a,
+            b,
+            left,
+            right,
+            limits,
+            stationary,
+            duration=duration_s,
+            tracks=tracks,
+            track=track,
+        )
         # 首次出现顺序由源帧、分量最小源行给出。一个分量新增发射口仍取旧轨迹号。
         current = np.full(len(b.ports), -1, dtype=np.int64)
         for new, old in matching.items():
@@ -313,8 +343,11 @@ def plan_pfs(
             ids = np.union1d(m, n)
             l = _side(a, left.links[port], i, m, ids)
             r = _side(b, right.links[port], j, n, ids)
-            links[port], info[port] = _link(
+            link, info[port] = _link(
                 l, r, ids, duration_s, typed[port], conflicts[k], dwell
+            )
+            links[port] = attach_tracking(
+                link, proposals.get(port), l.rows, r.rows, incident=True
             )
         previous, tracks = b, current
         maps.append(info)

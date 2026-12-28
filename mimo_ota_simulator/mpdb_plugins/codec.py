@@ -83,6 +83,8 @@ def _header(h: dict, expected: dict | None) -> None:
         raise ValueError("阶段、协议版本或模式未开放")
     if h["stage"] == "cluster/1" and (h["start"] != 0 or h["stop"] != h["total"]):
         raise ValueError("聚簇必须一次交换完整帧")
+    if h["stage"] == "track/1" and h["total"] != 1:
+        raise ValueError("逐径跟踪须一次交换完整相邻帧的一条链路")
     if h["stage"] == "pfs_weights/1":
         if type(h["array_type"]) is not str or h["array_type"] not in ARRAY_TYPES:
             raise ValueError("阵列类型错误")
@@ -114,6 +116,8 @@ def _descriptors(h: dict, original: Batch | None) -> None:
         raise ValueError("数组清单不完整或包含未知字段")
     records = h["stop"] - h["start"]
     dims = {"records": records, "boundaries": records + 1}
+    if original is not None and "source_rows" in original.arrays:
+        dims["rays"] = len(original.arrays["source_rows"])
     if original is not None and "probe_direction" in original.arrays:
         dims["probes"] = len(original.arrays["probe_direction"])
     size = 0

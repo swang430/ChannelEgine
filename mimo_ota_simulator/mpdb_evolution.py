@@ -6,6 +6,7 @@ from numbers import Real
 
 import numpy as np
 
+from .mpdb_tracking import TrackEvidence
 from .mpdb_tracks import TrackedFrame
 
 
@@ -37,6 +38,7 @@ class LinkTransition:
     phase_observed: np.ndarray
     residual_rad: np.ndarray
     anchored: bool = False
+    tracking: TrackEvidence | None = None
 
     def sample(self, elapsed_s):
         """按段内秒数计算。对任意子区间都使用相同源锚点，不从上一块尾行起算。"""
@@ -248,7 +250,8 @@ def _nearest_unique(src, dst):
 
     distance, index = cKDTree(dst).query(src, k=2)
     unique = ~np.isclose(distance[:, 0], distance[:, 1], rtol=1e-12, atol=1e-12)
-    return np.where(unique & (distance[:, 0] <= 1 + 1e-12), index[:, 0], -1)
+    within = distance[:, 0] <= 1 + 1e-12
+    return np.where(unique & within, index[:, 0], -1), within
 
 
 def compare_ray_tracks(left, right, port, *, delay_limit_s, angle_limit_deg):
@@ -301,8 +304,14 @@ def _ray_match(a, b, basis, delay_limit_s, angle_limit_deg):
     )
     if not len(x[0]) or not len(y[0]):
         empty = np.empty(0, dtype=int)
-        return x, y, empty, empty, types is not None
-    to_y = _nearest_unique(x[0], y[0])
-    to_x = _nearest_unique(y[0], x[0])
+        return (
+            (*x, np.zeros(len(x[1]), bool)),
+            (*y, np.zeros(len(y[1]), bool)),
+            empty,
+            empty,
+            types is not None,
+        )
+    to_y, near_x = _nearest_unique(x[0], y[0])
+    to_x, near_y = _nearest_unique(y[0], x[0])
     i = np.flatnonzero((to_y >= 0) & (to_x[to_y] == np.arange(len(to_y))))
-    return x, y, i, to_y[i], types is not None
+    return (*x, near_x), (*y, near_y), i, to_y[i], types is not None

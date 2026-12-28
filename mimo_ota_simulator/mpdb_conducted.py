@@ -8,6 +8,7 @@ import numpy as np
 from .channel_comparison import _real
 from .mpdb_clock import Timeline, plan_timeline
 from .mpdb_evolution import _adjacent, _Edge, _ray_match, _times, _transition
+from .mpdb_tracking import attach_tracking, select_matches
 from .mpdb_tracks import _coherent_sum, _needs_denser_input
 
 
@@ -73,7 +74,19 @@ def _stationary_order(link, points):
     return order, [c[order] for c in columns]
 
 
-def _connect(a, b, duration, delay_limit_s, angle_limit_deg, stationary, prior):
+def _connect(
+    a,
+    b,
+    duration,
+    delay_limit_s,
+    angle_limit_deg,
+    stationary,
+    prior,
+    *,
+    frame,
+    port,
+    track,
+):
     x, y, i, j, typed = _ray_match(a, b, "h", delay_limit_s, angle_limit_deg)
     old, new = len(x[1]), len(y[1])
     if (
@@ -86,6 +99,25 @@ def _connect(a, b, duration, delay_limit_s, angle_limit_deg, stationary, prior):
         ri, rc = _stationary_order(b, y[0])
         if all(np.array_equal(m, n) for m, n in zip(lc, rc, strict=True)):
             i, j = li, ri
+    proof = None
+    if track is not None:
+        previous = (
+            x[2] if prior is None else np.array([prior[k] for k in x[2]], dtype="<i8")
+        )
+        i, j, proof = select_matches(
+            track,
+            frame,
+            port,
+            (a, b),
+            (x, y),
+            (i, j, typed),
+            duration=duration,
+            stationary=stationary,
+            delay_limit_s=delay_limit_s,
+            angle_limit_deg=angle_limit_deg,
+            incident=False,
+            previous=previous,
+        )
     # 左端原顺序接右端新生行。歧义射线保留各自的生灭，不用同列位置猜身份。
     born = np.ones(new, bool)
     born[j] = False
@@ -112,12 +144,11 @@ def _connect(a, b, duration, delay_limit_s, angle_limit_deg, stationary, prior):
     ids = np.where(l[0] >= 0, l[0], r[0])
     if prior is not None:
         ids[:old] = [prior[row] for row in l[0][:old]]
-    return _transition(
-        ids, events, _edge(l, r), _edge(r, l), duration, anchored=True
-    ), members
+    link = _transition(ids, events, _edge(l, r), _edge(r, l), duration, anchored=True)
+    return attach_tracking(link, proof, l[0], r[0]), members
 
 
-def plan_conducted(frames, *, delay_limit_s, angle_limit_deg, **clock):
+def plan_conducted(frames, *, delay_limit_s, angle_limit_deg, track=None, **clock):
     """传入 track_frames 的同一次 H 跟踪及 plan_timeline 参数。时钟按未合并的射线计算。"""
     members = []
     tracks = {}
@@ -137,6 +168,9 @@ def plan_conducted(frames, *, delay_limit_s, angle_limit_deg, **clock):
                 angle_limit_deg,
                 stationary,
                 tracks.get(port),
+                frame=left.frame_id,
+                port=port,
+                track=track,
             )
             rows = pair[port].right_rows
             present = rows >= 0

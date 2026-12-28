@@ -6,6 +6,7 @@ from collections.abc import Mapping
 import numpy as np
 
 from .contracts import MAX_TAPS
+from .track_checks import track_inputs, track_output
 
 Arrays = Mapping[str, np.ndarray]
 
@@ -127,6 +128,8 @@ def validate_decision(a: Arrays, b: Arrays | None = None) -> None:
             raise ValueError("行键或段与端口组合重复或为负")
         if "group_limit" in a:
             _cluster_inputs(a)
+        elif "previous_track" in a:
+            track_inputs(a)
         elif "tap_limit" in a:
             _tap_inputs(a)
         else:
@@ -140,6 +143,9 @@ def validate_decision(a: Arrays, b: Arrays | None = None) -> None:
 
     if "group_limit" in a:
         _cluster_output(a, b)
+        return
+    if "previous_track" in a:
+        track_output(a, b)
         return
     if "tap_limit" in a:
         _tap_output(a, b)
