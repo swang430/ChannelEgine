@@ -2,12 +2,13 @@
 
 import math
 from dataclasses import dataclass, field
-from numbers import Integral, Real
+from numbers import Real
 
 import numpy as np
 
 from .joint_cluster_response import associate_frames, reduce_link
 from .mpdb_plugins.cluster import SOURCES, decide_clusters
+from .mpdb_plugins.numeric import _coherent_sum, _identifier, _port_list
 from .port_evidence import _compare_active_members
 
 
@@ -30,10 +31,6 @@ class TrackedFrame:
 
 
 _GEOMETRY = ("delay", "aoa", "zoa", "aod", "zod", "doppler")
-
-
-def _identifier(value):
-    return isinstance(value, Integral) and not isinstance(value, bool) and value >= 0
 
 
 def _read_rays(link, basis, *, raw=False):
@@ -86,11 +83,6 @@ def _read_rays(link, basis, *, raw=False):
     ):
         raise ValueError("时延或天顶角无效")
     return result
-
-
-def _coherent_sum(column):
-    # 强径相消后仍需保留弱径。停留和移动段共用同一复数锚点，不能依赖源行排列。
-    return complex(math.fsum(column.real), math.fsum(column.imag))
 
 
 def _clusters(rays, basis):
@@ -170,20 +162,6 @@ def _events(previous, groups, tracks, matches, pairs):
         "matched_floor": floor,
         "needs_denser_input": _needs_denser_input(floor),
     }
-
-
-def _port_list(ports):
-    keys = list(ports)
-    if (
-        not keys
-        or any(
-            not isinstance(p, tuple) or len(p) != 2 or not all(map(_identifier, p))
-            for p in keys
-        )
-        or len(set(keys)) != len(keys)
-    ):
-        raise ValueError("需要唯一的收发端口对")
-    return sorted(keys)
 
 
 def track_frames(

@@ -160,6 +160,31 @@ first = next(plans[24].blocks(128))
 - 每档预算独立请求，按最小预算先检查，结果按调用方指定的预算顺序返回。每条记录以从零开始的段序号、原发射和接收端口编号定位。批次大小为 1 至 8192 条，默认 1024。每次任务重新分配请求编号。输入摘要覆盖按序的记录键、预算、两侧组数和各组编号、实际幅度、时延，与分块方式无关。
 - 受信策略接受 `Packet` 并返回同一请求对应的 `Packet`。[宿主适配器](../mimo_ota_simulator/mpdb_plugins/taps.py)逐块校验后按共同组、交接组、左单侧、右单侧归序，同类按有效组号升序。改变回包行序不会改变预留时延。复用别的任务或端口的回包、漏组、重复、拆散共同组、超预算或缺少回包均停止规划，不切回其他算法。设备上限、实际非零数和零幅数可由 `first.taps[port].usage` 核对。预留的时延另见各段对应端口的 `reserved`。
 
+## 动态传导的整段求解内核
+
+`mimo_ota_simulator.mpdb_plugins.segment_taps` 提供 `plan_segment` 和 `render_segment`，另用项目已声明的 SciPy。这里的 `taps/2` 标识整段计算。直接调用只产生数值和来源记录，不能据此声称工作台已经批准该算法。原 `taps/1` 和统计 PFS 不变。
+
+在完整引擎中，给相同的下行 H 轨迹、24 槽上限和覆盖 100 MHz 的共同时间轴，可以按以下方式独立求解。20 和 100 MHz 对照共用同一份输出。
+
+```python
+from mimo_ota_simulator.mpdb_candidates import segment_inputs
+from mimo_ota_simulator.mpdb_plugins.segment_taps import plan_segment, render_segment
+
+for grid, blocks in segment_inputs(schedule, block_rows=17):
+    plan = plan_segment(grid, ("guarded_d",))
+    solution = render_segment(plan, blocks)["guarded_d"]
+    for first, table in solution.blocks(13):
+        delay_s, re, im, valid = table.delay_s, table.re, table.im, table.valid
+```
+
+仅安装 wheel 时，可直接构造 `SegmentInput` 和 `evolution_law.SampleBlock`。两侧源行键按端口轨迹排列，缺侧为 −1。规划用含两端的 9 个等间距逐径样点。实际块按绝对行号递增，时间为行号除以全程更新率。端口顺序与规划一致，逐径系数与瞬时频移形状为行 × 轨迹 × 1，时延与包络为行 × 轨迹。规划和采样由宿主提供，输入中没有独立评分频点、参考频响或排名。
+
+- 固定成员 `fixed_members` 由完整引擎提供 `allocations=schedule.allocations[grid.index]`。两侧成员沿用原表，`left_groups`、`right_groups` 保留排序后的轨迹号。
+- 双侧拆分 `split_12_12` 的 `members` 按端口记录左右两侧实际源行。各端口将左、右组依次相接后，用 `order` 查每行每槽对应的组下标，−1 是补齐槽。
+- 共享拟合 `shared_a` 与依赖 `shared_a/1` 的交接保护 `guarded_d` 分别保留共享时延及逐口系数。正则项为 0.001。拟合使用该端口的全部输入路径，不虚构成员。载频复数和残差只反映载频约束。交接移动使用全程行号，在整段处理完成后才能分块输出。
+
+数组按端口 × 时刻 × 24 排列，非零复系数计入实际抽头数。两端锚点单独返回，两侧区段不重复写入交界。研发旧列以 ns 表示时延，算法接口只在出表时除以 10⁹ 转成 s。数组容量按整段检查，拒绝超限、漏行和错序，不降采样。独立带内误差、谱及连续性仍由宿主复核。SDK 文件变化后，受控执行须匹配相应镜像和依赖。
+
 ## 统计 PFS 功率份额
 
 `array_type` 沿用 ring、multi-ring、custom。宿主为有效入射场行生成全任务唯一的非负 int64 行键 `row_keys[R]`，同时保留源帧、链路和原始行的对应关系。输入 `direction[R,3]`、`probe_direction[P,3]` 为全局直角坐标下的来波及物理探头方向，向量长度与 1 的绝对偏差不超过 1e-12。探头按登记顺序排列。

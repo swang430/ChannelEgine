@@ -15,6 +15,14 @@ class PathSamples:
 
 
 @dataclass(frozen=True)
+class SampleBlock:
+    first_row: int
+    segment_index: int
+    times_s: np.ndarray
+    paths: dict[tuple[int, int], PathSamples]
+
+
+@dataclass(frozen=True)
 class _Edge:
     coefficients: np.ndarray
     delay_s: np.ndarray

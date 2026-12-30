@@ -7,15 +7,7 @@ from __future__ import annotations
 
 import numpy as np
 
-
-def _real(value, name):
-    a = np.asarray(value)
-    if np.iscomplexobj(a) or a.dtype.kind not in 'iuf':
-        raise ValueError(f'{name}必须为实数')
-    a = a.astype(float)
-    if not np.isfinite(a).all():
-        raise ValueError(f'{name}必须为有限数值')
-    return a
+from .mpdb_plugins.numeric import _real
 
 
 def _positive(value, name):
