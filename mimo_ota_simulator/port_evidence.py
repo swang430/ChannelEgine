@@ -205,8 +205,8 @@ def _compare(data, ref, *, limits=None):
     return samples, coverage, raw
 
 
-def _compare_active_members(link, reference, *, delay_limit_s, angle_limit_deg):
-    """仅处理 track_frames 已校验和筛选的数组。返回按依据分类的源行号。"""
+def _prepare_active_members(link, reference):
+    """两条规划路径都验证筛选后的原始成员和几何列。"""
     for labels in (link["labels"], reference["labels"]):
         if (
             not isinstance(labels, np.ndarray)
@@ -214,7 +214,12 @@ def _compare_active_members(link, reference, *, delay_limit_s, angle_limit_deg):
             or np.any(labels < 0)
         ):
             raise ValueError("跨端口核对只接受有成员依据的射线")
-    current, ref = _prepare(link), _prepare(reference)
+    return _prepare(link), _prepare(reference)
+
+
+def _compare_active_members(link, reference, *, delay_limit_s, angle_limit_deg):
+    """仅处理 track_frames 已校验和筛选的数组。返回按依据分类的源行号。"""
+    current, ref = _prepare_active_members(link, reference)
     return _compare(current, ref, limits=(delay_limit_s, angle_limit_deg))
 
 

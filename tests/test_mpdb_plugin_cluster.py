@@ -422,3 +422,47 @@ def test_retain_large_labels_per_link_keeps_partition_and_source_proof():
     assert frame.links[1, 0].support["missing_reference"] == [13, 12]
     with pytest.raises(ValueError):
         build(retain_groups, [(4, links)], basis="incident", limit=1)
+
+
+@pytest.mark.parametrize("basis", ["h", "incident"])
+@pytest.mark.parametrize(
+    "grouping", ["reference_members", "supplied_members", "delay_bins", "source_rows"]
+)
+def test_model_only_preserves_membership_proof_and_original_labels(basis, grouping):
+    pair = {(0, 0): link(), (1, 0): link(10)}
+    if grouping == "source_rows":
+        for rows in pair.values():
+            del rows["labels"]
+
+    def decide(p):
+        rows = sdk.read_request(p).arrays
+        local = np.where(rows["power"] > 0, 7, -1).astype("<i8")
+        return sdk.make_response(
+            p, {"source_rows": rows["source_rows"], "local_group": local}
+        )
+
+    args = {
+        "grouping": grouping,
+        "ports": list(pair),
+        "delay_limit_s": 20e-9,
+        "angle_limit_deg": 10,
+        "power_basis": basis,
+        "cluster": decide,
+    }
+
+    def run(**kw):
+        return next(track_frames([(4, pair)], **args, **kw)).links[1, 0]
+
+    full = run()
+    slim = run(port_diagnostics=False)
+    np.testing.assert_equal(full.rays, slim.rays)
+    np.testing.assert_equal(full.clusters, slim.clusters)
+    assert full.support["membership"] == slim.support["membership"]
+    assert full.support["unassigned_incident"] == slim.support["unassigned_incident"]
+    if grouping == "source_rows":
+        assert slim.support == full.support
+    else:
+        assert slim.support["port_comparison"] == "not_requested"
+        pair[1, 0]["labels"] = [-1, -1, -1, -1]
+        with pytest.raises(ValueError, match="成员"):
+            run(port_diagnostics=False)
