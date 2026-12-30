@@ -9,6 +9,7 @@ import numpy as np
 from scipy.ndimage import gaussian_filter1d
 from scipy.optimize import linear_sum_assignment
 
+from . import joint_band
 from .evolution_law import PathSamples, SampleBlock
 from .numeric import _identifier, _port_list, _real, _sum
 
@@ -202,6 +203,10 @@ def _knots(samples):
             weights.append(_power(z[idx]))
             delays.append(d[idx])
         selected.append(_pick(np.concatenate(delays) * 1e9, np.concatenate(weights)))
+    return _pair_knots(selected)
+
+
+def _pair_knots(selected):
     y = np.stack(selected)
     targets = []
     for a, b in pairwise(y):
@@ -527,16 +532,18 @@ def _snapshot(grid):
 
 
 def plan_segment(grid, methods, *, allocations=None):
-    """每段仅规划一次。固定成员沿用宿主分配，其他方法只读逐径输入。"""
+    """固定成员沿用宿主分配。联合选点有独立节点，只能单独规划。"""
     methods = tuple(methods)
     if (
         not methods
         or len(set(methods)) != len(methods)
-        or not set(methods) <= set(CANDIDATES)
+        or (methods != ("joint_band",) and not set(methods) <= set(CANDIDATES))
         or ("fixed_members" in methods) != (allocations is not None)
     ):
         raise ValueError("抽头方案或固定成员分配不匹配")
     _check_grid(grid)
+    if methods == ("joint_band",):
+        joint_band.check_paths(grid.nodes)
     grid = _snapshot(grid)
     fixed = sides = knots = None
     if allocations is not None:
@@ -580,6 +587,13 @@ def plan_segment(grid, methods, *, allocations=None):
         sides = tuple(zip(groups(0), groups(-1), strict=True))
     if "shared_a" in methods or "guarded_d" in methods:
         knots = _knots(grid.nodes)
+    if methods == ("joint_band",):
+        knots = _pair_knots(
+            [
+                joint_band.propose(grid.nodes, i, SLOTS, _kernel, REGULARIZATION)
+                for i in range(_STEPS + 1)
+            ]
+        )
     return SegmentPlan(grid, methods, fixed, sides, knots)
 
 
@@ -598,7 +612,8 @@ def _tables(plan, n):
     if plan.sides is not None:
         out["split_12_12"] = TapTable(values(), order=keys())
     if plan.knots is not None:
-        out["shared_a"] = TapTable(values())
+        # 同一次规划只有一组节点。这里暂存逐口投影，方法名只在交接后对外给出。
+        out["_fit"] = TapTable(values())
     return out
 
 
@@ -643,9 +658,7 @@ def _fill(plan, targets, sl, t, samples, carrier):
             )
         if plan.knots is not None:
             z = project_shared(x, u, h, sample.delay_s)
-            targets["shared_a"].columns_ns[i, sl] = np.stack(
-                (x, z.real, z.imag), axis=2
-            )
+            targets["_fit"].columns_ns[i, sl] = np.stack((x, z.real, z.imag), axis=2)
             carrier[i, sl] = _sum(h)
 
 
@@ -718,9 +731,9 @@ def render_segment(
         _validate(v.columns_ns)
     out = {}
     for name in plan.methods:
-        if name == "guarded_d":
+        if name in ("guarded_d", "joint_band"):
             data, moves = protect_handoffs(
-                rows["shared_a"].columns_ns,
+                rows["_fit"].columns_ns,
                 first_row=grid.first_row,
                 protect_first=grid.index > 0,
                 protect_last=grid.first_row + n < grid.total_rows,
@@ -728,15 +741,15 @@ def render_segment(
             out[name] = Solution(
                 grid.first_row,
                 _fit_table(data, carrier),
-                _fit_table(anchors["shared_a"].columns_ns.copy(), ends),
+                _fit_table(anchors["_fit"].columns_ns.copy(), ends),
                 moves,
-                SHARED_VERSION,
+                SHARED_VERSION if name == "guarded_d" else None,
             )
         elif name == "shared_a":
             out[name] = Solution(
                 grid.first_row,
-                _fit_table(rows[name].columns_ns, carrier),
-                _fit_table(anchors[name].columns_ns, ends),
+                _fit_table(rows["_fit"].columns_ns, carrier),
+                _fit_table(anchors["_fit"].columns_ns, ends),
             )
         else:
             out[name] = Solution(
