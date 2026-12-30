@@ -11,7 +11,8 @@ from .mpdb_clock import Timeline, plan_timeline
 from .mpdb_evolution import _adjacent, _Edge, _ray_match, _times, _transition
 from .mpdb_evolve_stage import freeze_assignments
 from .mpdb_tracking import attach_tracking, select_matches
-from .mpdb_tracks import _coherent_sum, _needs_denser_input
+from .mpdb_plugins.numeric import _sum
+from .mpdb_tracks import _needs_denser_input
 
 
 @dataclass(frozen=True)
@@ -184,14 +185,6 @@ def plan_conducted(frames, *, delay_limit_s, angle_limit_deg, track=None, **cloc
 
     timeline = plan_timeline(frames, _connect=connect, **clock)
     return Conducted(timeline, freeze_assignments(timeline, members))
-
-
-def _sum(z):
-    # 与跟踪锚点相同，强径相消时应保留弱径。
-    total = np.sum(z, axis=1)
-    for k in np.flatnonzero(abs(total) < 1e-6 * abs(z).sum(axis=1)):
-        total[k] = _coherent_sum(z[k])
-    return total
 
 
 def _power_delay(amplitudes, delays):

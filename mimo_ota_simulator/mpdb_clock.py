@@ -8,10 +8,10 @@ from types import MappingProxyType
 
 import numpy as np
 
-from .mpdb_evolution import PathSamples, Segment, _times, connect_frames
+from .mpdb_evolution import Segment, _times, connect_frames
 from .mpdb_evolve_stage import EvolutionStream, check_grid, freeze_grid, plan_evolution
 from .mpdb_plugins.contracts import MAX_RECORDS
-from .mpdb_plugins.evolution_law import bounds
+from .mpdb_plugins.evolution_law import SampleBlock, bounds
 from .mpdb_tracks import _clusters, _identifier
 from .port_evidence import _directions
 
@@ -35,14 +35,6 @@ class TimedSegment(Segment):
         return self.peak_doppler_hz > self.static_ray_limit_hz and not math.isclose(
             self.peak_doppler_hz, self.static_ray_limit_hz, rel_tol=1e-12
         )
-
-
-@dataclass(frozen=True)
-class SampleBlock:
-    first_row: int
-    segment_index: int
-    times_s: np.ndarray
-    paths: dict[tuple[int, int], PathSamples]
 
 
 @dataclass(frozen=True)
