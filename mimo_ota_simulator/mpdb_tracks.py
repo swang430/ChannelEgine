@@ -9,7 +9,7 @@ import numpy as np
 from .joint_cluster_response import associate_frames, reduce_link
 from .mpdb_plugins.cluster import SOURCES, decide_clusters
 from .mpdb_plugins.numeric import _coherent_sum, _identifier, _port_list
-from .port_evidence import _compare_active_members
+from .port_evidence import _compare_active_members, _prepare_active_members
 
 
 @dataclass
@@ -174,8 +174,15 @@ def track_frames(
     power_basis="h",
     cluster=None,
     cluster_limit=24,
+    port_diagnostics: bool = True,
 ):
-    """接收按帧排序的 (帧号, {(发, 收): 射线列})。原件与成员表同源性由导入端核实。"""
+    """接收按帧排序的 (帧号, {(发, 收): 射线列})。原件与成员表同源性由导入端核实。
+
+    默认计算跨端口几何诊断。只消费规划数据时可显式省去最近邻分类，
+    保留原成员校验及各口独立跟踪。未请求的分类不提供一致或冲突清单。
+    """
+    if type(port_diagnostics) is not bool:
+        raise ValueError("是否计算跨端口诊断须为布尔值")
     keys = _port_list(ports)
 
     if grouping not in SOURCES or (grouping == "source_rows" and cluster is None):
@@ -246,8 +253,11 @@ def track_frames(
                     consistent=[],
                     conflict=[],
                 )
-            else:
+            elif port_diagnostics:
                 support.update(_compare_active_members(selected, reference, **limits))
+            else:
+                _prepare_active_members(selected, reference)
+                support["port_comparison"] = "not_requested"
             tracks = {}
             events = None
             if previous:

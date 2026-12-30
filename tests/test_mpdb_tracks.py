@@ -377,3 +377,113 @@ def test_unresolvably_small_gate_does_not_accept_distinct_measurements_or_overfl
         ray(0, 1e-6), ray(b, d), delay_limit_s=1e-210, angle_limit_deg=1e-210
     )
     assert not outcome["previous_by_current"]
+
+
+@pytest.mark.parametrize("basis", ["h", "incident"])
+@pytest.mark.parametrize(
+    "grouping", ["reference_members", "supplied_members", "delay_bins"]
+)
+def test_skip_unused_port_diagnostics_keeps_model_and_evidence(
+    monkeypatch, basis, grouping
+):
+    from mimo_ota_simulator import port_evidence
+
+    def sample(first, offset):
+        return link(
+            first,
+            [0, 1],
+            [21, 100 + offset],
+            h=[1j, -2],
+            incident=np.array([[1j, 0], [-2, 1]], complex),
+            aoa=[0, 90],
+        )
+
+    ports = [(0, 0), (1, 0)]
+    frames = [
+        (k, {ports[0]: sample(4 * k, k), ports[1]: sample(4 * k + 2, k)})
+        for k in range(2)
+    ]
+    options = {"grouping": grouping, "power_basis": basis}
+    full = track(frames, ports, **options)
+    assert full[0].links[1, 0].support["consistent"] == [2, 3]
+
+    with monkeypatch.context() as patch:
+
+        def unexpected(*args, **kwargs):
+            pytest.fail("仅用于规划时不应执行跨口最近邻诊断")
+
+        patch.setattr(port_evidence, "_compare", unexpected)
+        slim = track(frames, ports, port_diagnostics=False, **options)
+
+    for k, (a, b) in enumerate(zip(full, slim, strict=True)):
+        assert a.frame_id == b.frame_id == k
+        for p in ports:
+            x, y = a.links[p], b.links[p]
+            np.testing.assert_equal(x.rays, y.rays)
+            np.testing.assert_equal(x.clusters, y.clusters)
+            np.testing.assert_equal(x.events, y.events)
+            assert x.tracks == y.tracks
+            assert y.support["physical_identity"] == "unverified"
+            if p == ports[0]:
+                assert x.support == y.support
+            else:
+                assert y.support["port_comparison"] == "not_requested"
+                assert not (
+                    {
+                        "missing_reference",
+                        "outside_limits",
+                        "ambiguous",
+                        "consistent",
+                        "conflict",
+                    }
+                    & y.support.keys()
+                )
+    again = track(frames, ports, port_diagnostics=True, **options)
+    assert again[1].links[1, 0].support == full[1].links[1, 0].support
+
+
+@pytest.mark.parametrize("bad", [None, 0, 1, "false", np.bool_(False)])
+def test_port_diagnostics_requires_explicit_boolean(bad):
+    with pytest.raises(ValueError, match="跨端口"):
+        track(one(link(0, [0], [10])), port_diagnostics=bad)
+
+
+def test_omitted_diagnostics_keep_geometry_and_row_validation():
+    p, q = (0, 0), (1, 0)
+    for key, value, reason in [
+        ("labels", [-1], "成员"),
+        ("row_ids", [0], "重复"),
+        ("zoa", [189], "天顶角"),
+        ("delay", [np.nan], "非有限"),
+    ]:
+        other = link(1, [0], [1])
+        other[key] = np.asarray(value)
+        with pytest.raises(ValueError, match=reason):
+            track(
+                [(0, {p: link(0, [0], [1]), q: other})], (p, q), port_diagnostics=False
+            )
+
+
+@pytest.mark.parametrize("affected", [0, 2])
+@pytest.mark.parametrize(
+    "key,broken,message",
+    [("labels", [-1, 0], "成员"), ("delay", [1e-9, np.nan], "有限")],
+)
+def test_model_rechecks_selected_rays_before_omitting_diagnostics(
+    monkeypatch, affected, key, broken, message
+):
+    from mimo_ota_simulator import mpdb_tracks
+
+    # 在原件通过校验后，模拟筛选出的参考口或待核口列损坏。
+    original = mpdb_tracks._clusters
+
+    def corrupt(*args):
+        groups, selected = original(*args)
+        if selected["row_ids"][0] == affected:
+            selected[key] = np.asarray(broken)
+        return groups, selected
+
+    monkeypatch.setattr(mpdb_tracks, "_clusters", corrupt)
+    pair = {(i, 0): link(2 * i, [0, 1], [10, 21]) for i in range(2)}
+    with pytest.raises(ValueError, match=message):
+        track([(4, pair)], list(pair), port_diagnostics=False)

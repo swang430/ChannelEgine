@@ -64,6 +64,7 @@ output = track_frames(frames, ports=ports, grouping="reference_members",
                       cluster=retain_groups, cluster_limit=24)
 ```
 
+- 宿主默认计算跨端口最近邻分类。只消费信道模型的内部规划可向 `track_frames` 传入 `port_diagnostics=False`。原始成员和几何列仍须校验，非参考口原需分类时改记 `support["port_comparison"] == "not_requested"`，不返回一致、冲突等分类清单。需要跨口证据时沿用默认值。没有原分组的 `source_rows` 仍按原规则记录缺少参考。此选项不进入插件请求，也不改变跨帧关联或物理身份判定。
 - `retain_groups` 保留每条链路原有的有效成员分区。0 至 23 以内的有效原号不变，更大的原号按升序依次使用该链路空闲的小号，组数超限时拒绝。缺少有效行的原成员时拒绝，不隐式换算法。未分组数据使用 `grouping="source_rows"`，不传 `labels`，显式选定算法，例如 `delay_groups`。该策略用全帧有效时延的等宽区间，切换组数会改变分组。
 - 每条链路的 `rays` 保留源行号和新标签，`support["membership"]` 保存原标签、有效和静默行、功率依据、上限、输入和决策摘要。`reference_coverage` 只表示该链路的有效行是否都有同源表成员。无表、按时延分组或整条链路静默均记未验证。跨口几何证据只核对原成员表或原先共用的时延区间。未分组时，仅将非参考端口的有效行列为缺少跨口分组参考，策略返回的本地簇号不参与这项比较。同号簇和几何相符都不能确认物理身份。
 
