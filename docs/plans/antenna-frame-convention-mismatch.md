@@ -1,6 +1,8 @@
 # Issue: Antenna LCS base-frame convention mismatch (channel-model y-axis vs OTA x-axis)
 
-**Status**: OPEN (recorded, not yet fixed)
+**状态**　P2-212 已采用方案 B。当前使用方式和兼容范围见[阵列坐标与历史结果](../api/mimo_ota_simulator.md#阵列坐标与历史结果)。
+
+下文保留发现问题时的记录。第 2 节把阵元排列方向误写为阵面正前方。按 TR 38.901 第 7.3 节，正前方是 +x，列号沿 +y 增加。平移不改变同一束平面波的相对相位，多径叠加与有限距离传播仍需使用约定的参考点。验收采用固定朝向，不假定转一整圈就能消除所有影响。
 **Tracking issue**: [swang430/ChannelEgine#13](https://github.com/swang430/ChannelEgine/issues/13)
 **Created**: 2026-06-10
 **Standard**: TR 38.901 V19.0.0 (current repo parameter version)

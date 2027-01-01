@@ -25,11 +25,8 @@ class AntennaArrayConfig(BaseModel):
             "dual_polarized=True. Default 'V' preserves single-pol behavior."
         ),
     )
-    # Array orientation in the GCS (TR 38.901 Sec 7.1.3). All 0 => identity, so the
-    # standard 360° turntable test (where DUT orientation is averaged out) is
-    # unaffected. The fixed starting orientation only becomes meaningful for
-    # dynamic (non-rotating) MIMO OTA, where it shapes the DUT-array geometry in
-    # the chamber (B-matrix) and the target-channel per-antenna phases.
+    # TR 38.901 §7.1.3 / §7.3。同一局部方向用于目标信道和暗室。
+    # 角度全为零时阵面朝 +x，列沿 +y、行沿 +z。
     bearing_deg: float = Field(0.0, description="Array bearing angle alpha (azimuth) in degrees.")
     downtilt_deg: float = Field(0.0, description="Array downtilt angle beta (elevation) in degrees.")
     slant_deg: float = Field(0.0, description="Array slant angle gamma (rotation about boresight) in degrees.")

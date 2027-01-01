@@ -106,6 +106,8 @@ print(f"Channel Matrix (RMa with median LSPs):\n{results['channel_matrix']}")
 
 ## MIMO OTA Synthesis — Method Selection
 
+**坐标变更（P2-212）**　目标信道与暗室合成现已统一为局部列沿 +y、行沿 +z。旧版多列阵列即使朝向为零，重新合成也可能改变结果。需要复现已有工程时请保留原引擎版本和制品。详见[阵列坐标与历史结果](docs/api/mimo_ota_simulator.md#阵列坐标与历史结果)。
+
 `MIMO_OTA_Simulator.run(synthesis_method=...)` supports four methods. Pick using this decision tree:
 
 ```

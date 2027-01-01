@@ -194,9 +194,7 @@ class TestSosRayLevelExport:
 # --- OTA DUT array orientation (Sec 7.1.3) -----------------------------------
 
 class TestOtaDutOrientation:
-    """The DUT's fixed starting orientation must shape the chamber B-matrix
-    geometry (relevant for dynamic, non-rotating MIMO OTA). Default 0° is a
-    no-op so the 360° turntable test and legacy runs stay bit-identical."""
+    """核对初始朝向对暗室传播矩阵的作用。省略角度与显式零角度对应相同阵面。"""
 
     def _cfg(self, **kw):
         from mimo_ota_simulator.data_models import AntennaArrayConfig
@@ -210,15 +208,15 @@ class TestOtaDutOrientation:
             self._cfg(bearing_deg=0.0, downtilt_deg=0.0, slant_deg=0.0), wl)
         np.testing.assert_array_equal(base, oriented)
 
-    def test_bearing_90_rotates_x_into_y(self):
+    def test_bearing_90_rotates_y_into_negative_x(self):
         from mimo_ota_simulator.simulator import MIMO_OTA_Simulator
         wl = 3e8 / 2.6e9
         base = MIMO_OTA_Simulator._calculate_dut_antenna_positions(self._cfg(), wl)
         rot = MIMO_OTA_Simulator._calculate_dut_antenna_positions(
             self._cfg(bearing_deg=90.0), wl)
-        # ULA lies along +x; a 90° bearing (Rz) sends +x -> +y.
-        np.testing.assert_allclose(rot[:, 0], 0.0, atol=1e-12)
-        np.testing.assert_allclose(rot[:, 1], base[:, 0], atol=1e-12)
+        np.testing.assert_allclose(base[:, 1], np.array([-0.75, -0.25, 0.25, 0.75]) * wl)
+        np.testing.assert_allclose(rot[:, 0], -base[:, 1], atol=1e-12)
+        np.testing.assert_allclose(rot[:, 1:], 0.0, atol=1e-12)
 
     def test_orientation_changes_b_matrix(self):
         from mimo_ota_simulator.data_models import (
@@ -230,7 +228,7 @@ class TestOtaDutOrientation:
                                 dual_polarized=False,
                                 probe_antenna={'gain_dBi': 0.0, 'pattern': 'Isotropic'})
 
-        def b(rx_kwargs):
+        def b(**rx_kwargs):
             cfg = TargetChannelConfig(
                 center_frequency_hz=2.6e9,
                 tx_antenna=AntennaArrayConfig(num_cols=1),
@@ -238,9 +236,11 @@ class TestOtaDutOrientation:
             )
             return sim._synthesize_b_matrix(chamber, cfg)
 
-        B0 = b({})
-        B_rot = b({'downtilt_deg': 30.0})
-        assert not np.allclose(B0, B_rot)
+        # 下倾绕 y 轴。沿 y 的单行各向同性线阵不移动，面阵的上下两行会移动。
+        np.testing.assert_allclose(b(), b(downtilt_deg=30.0), atol=1e-14, rtol=0)
+        assert not np.allclose(b(), b(bearing_deg=30.0))
+        panel = dict(array_type="URA", num_rows=2)
+        assert not np.allclose(b(**panel), b(**panel, downtilt_deg=30.0))
 
 
 # --- OTA production ray path honors the element pattern (Codex PR#14 P2) ------
