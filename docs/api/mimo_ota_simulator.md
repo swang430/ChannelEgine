@@ -2,7 +2,7 @@
 
 **Module**: `mimo_ota_simulator.simulator.MIMO_OTA_Simulator`
 **Stability**: `run()` signature is **stable**; return dict fields listed in §4 are stable.
-**Last updated**: 2026-05-18 (Phase 1 of strict-pfs-rollout)
+**更新日期**　2027-01-01（P2-212）
 
 ---
 
@@ -360,7 +360,7 @@ chamber = ChamberConfig(
 
 ### Validation rules
 
-- `distribution='ring'` (default): `probe_positions` may be omitted → ring formula `(p × 360°/N)`. If set, ignored.
+- `distribution='ring'` 使用 `p × 360°/N` 的环阵公式，须省略 `probe_positions` 或传入 `None`。显式坐标请选 `custom` 或 `multi-ring`。
 - `distribution='custom'` or `'multi-ring'`: `probe_positions` REQUIRED; length must equal `num_probes`.
 - `ProbePosition.azimuth_deg`: `-360 ≤ az ≤ 360`
 - `ProbePosition.elevation_deg`: `-90 ≤ el ≤ 90` (default 0)
@@ -371,14 +371,19 @@ chamber = ChamberConfig(
 |---|---|
 | `_calculate_probe_positions` (B-matrix path loss + phase) | `(r·cos(el)·cos(az), r·cos(el)·sin(az), r·sin(el))`. el=0 reduces exactly to ring case. |
 | `_calculate_weights_for_cluster` (Gaussian probe weights) | Per-probe `azimuth_deg` replaces `np.linspace(0, 2π, N)` assumption. Cluster AoA-matching works correctly for irregular layouts. |
-| Elevation in weights | **Not consumed** — Gaussian is azimuth-only. ZoA-aware weighting is potential P3 future work. |
+| 仰角对权重的影响 | 方位角和仰角共同决定权重。仰角按 90° 减去天顶角换算，参见 `probe_mapping.angular_weights`。 |
 
-### Backward compat guarantee
+### 阵列坐标与历史结果
 
-`distribution='ring'` + `probe_positions=None` produces bit-identical output
-to pre-Phase-8 code. Verified by
-`tests/test_non_ring_chamber.py::test_ring_e2e_unchanged_vs_pre_p2_7` against
-the existing `golden_mimo_ota_ray_results.npz` baseline.
+从 P2-212 起，目标信道、OTA 发射端阵列响应、探头到接收端的传播和 Wi-Fi 空间响应共用 `get_antenna_positions`。按仓库随附 TR 38.901 V19.0.0 第 7.1.3 和 7.3 节，零姿态时阵面朝 +x，列号沿 +y 增加，行号沿 +z 增加。先排同一行的各列，再排下一行。旋转矩阵为 `Rz(bearing) @ Ry(downtilt) @ Rx(slant)`。线阵沿 +y 轴时，单独下倾不会移动阵元。
+
+目标信道保持首阵元在原点。暗室使用 `centered=True` 把阵列中心放在原点。对单束平面波，比较同一束内相邻阵元的复响应之比即可消去公共初相。有限距离的探头仍按真实路径长度计算。该检查不需要探头相位，也不能证明实际暗室的空间相关合格。
+
+**旧工程复现。** 旧版暗室的列沿 +x，即使姿态全零，多列阵列重新生成的映射矩阵、暗室响应或导出系数也可能改变。重放历史结果请保留原制品、参数、种子和引擎版本。重新生成时用新版本一起计算，不要混用旧暗室矩阵。显式传入 `B_matrix` 时由调用方核对阵元顺序和坐标。不要给所有旧方位统一加减 90°，组合姿态和方向图会影响结果。
+
+- `tests/test_ota_array_frame.py` 固定来波并核对收发相位、最终响应及旋转后的阵元顺序。
+- `tests/test_non_ring_chamber.py` 保留旧版各向同性线阵的 `golden_mimo_ota_ray_results.npz`。仅在该基准配置下把两端方位设为 −90°，复现原物理位置。
+- `tests/test_strict_pfs.py` 使用 `golden_mimo_ota_ray_y_results.npz` 核对新零姿态。生成前在 `3571ad1` 固定原种子 42 和相同环阵，只把居中坐标写成 `(0, (c−(N−1)/2)·dH, (r−(M−1)/2)·dV)`。另在旧版仅将该测试的居中线阵旋转 90° 交叉核对，保持原比较容差。
 
 ---
 

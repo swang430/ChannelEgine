@@ -7,7 +7,7 @@ from .channel_builders import create_builder
 from .probe_mapping import angular_weights, independent_phases, rotate_probes
 from channel_model_38901.simulator import ChannelSimulator
 from channel_model_38901.common.data_models import EngineCluster
-from channel_model_38901.common.geometry import apply_orientation, gcs_to_lcs_angles
+from channel_model_38901.common.geometry import get_antenna_positions, gcs_to_lcs_angles
 from channel_model_38901.models.antenna_pattern import calculate_element_gain
 from wifi_channel_model.simulator import WiFiChannelSimulator
 from wifi_channel_model.common.data_models import WiFiScenarioConfig
@@ -208,35 +208,21 @@ class MIMO_OTA_Simulator:
 
     @staticmethod
     def _calculate_dut_antenna_positions(antenna_config, wavelength: float) -> np.ndarray:
-        """Calculates the 3D Cartesian coordinates of each DUT antenna element."""
-        num_rows = antenna_config.num_rows
-        num_cols = antenna_config.num_cols
-        spacing_h = antenna_config.spacing_h * wavelength
-        spacing_v = antenna_config.spacing_v * wavelength
-
-        if antenna_config.array_type == 'ULA':
-            x_coords = np.linspace(-0.5 * (num_cols - 1) * spacing_h, 0.5 * (num_cols - 1) * spacing_h, num_cols)
-            y_coords = np.zeros(num_cols)
-            z_coords = np.zeros(num_cols)
-            positions = np.stack([x_coords, y_coords, z_coords], axis=1)
-
-        elif antenna_config.array_type == 'URA':
-            x_coords = np.linspace(-0.5 * (num_cols - 1) * spacing_h, 0.5 * (num_cols - 1) * spacing_h, num_cols)
-            z_coords = np.linspace(-0.5 * (num_rows - 1) * spacing_v, 0.5 * (num_rows - 1) * spacing_v, num_rows)
-            xx, zz = np.meshgrid(x_coords, z_coords)
-            yy = np.zeros_like(xx)
-            positions = np.stack([xx.flatten(), yy.flatten(), zz.flatten()], axis=1)
-
-        else:
-            raise NotImplementedError(f"DUT antenna array type '{antenna_config.array_type}' is not yet supported.")
-
-        # Apply the DUT's fixed orientation in the chamber (TR 38.901 Sec 7.1.3).
-        # Default 0 => identity, so legacy / 360°-rotation tests are bit-identical.
-        return apply_orientation(
-            positions,
-            getattr(antenna_config, 'bearing_deg', 0.0),
-            getattr(antenna_config, 'downtilt_deg', 0.0),
-            getattr(antenna_config, 'slant_deg', 0.0),
+        """用目标信道的局部轴和阵元编号，把阵列中心放在暗室原点。"""
+        if antenna_config.array_type not in ("ULA", "URA"):
+            raise NotImplementedError(
+                f"DUT antenna array type '{antenna_config.array_type}' is not yet supported."
+            )
+        return get_antenna_positions(
+            antenna_config.array_type,
+            antenna_config.num_rows,
+            antenna_config.num_cols,
+            antenna_config.spacing_h * wavelength,
+            antenna_config.spacing_v * wavelength,
+            bearing_deg=getattr(antenna_config, "bearing_deg", 0.0),
+            downtilt_deg=getattr(antenna_config, "downtilt_deg", 0.0),
+            slant_deg=getattr(antenna_config, "slant_deg", 0.0),
+            centered=True,
         )
 
     # Default XPR when caller does not set cluster.xpr_linear (Phase 6 OQ2):

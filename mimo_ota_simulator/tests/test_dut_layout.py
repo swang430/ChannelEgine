@@ -22,10 +22,10 @@ class TestDutLayout:
         # 3. Assertion
         # Expected position for a 2-element ULA centered at origin:
         # Total width = (2-1) * 0.5 * 0.1 = 0.05m
-        # Positions are at -0.025 and +0.025 on the x-axis.
+        # 两个阵元分别位于 y = −0.025 m 和 y = +0.025 m。
         expected_positions = np.array([
-            [-0.025, 0.0, 0.0],
-            [0.025, 0.0, 0.0]
+            [0.0, -0.025, 0.0],
+            [0.0, 0.025, 0.0]
         ])
 
         assert actual_positions.shape == (2, 3)
@@ -49,17 +49,13 @@ class TestDutLayout:
 
         # 3. Assertion
         # Expected for a 2x2 URA centered at origin:
-        # x-coords: -0.025, 0.025
-        # z-coords: -0.025, 0.025 (URA is in x-z plane)
+        # 阵列在 y-z 平面，按行排列，同一行内列号递增。
         expected_positions = np.array([
-            [-0.025, 0.0, -0.025],
-            [0.025, 0.0, -0.025],
-            [-0.025, 0.0, 0.025],
-            [0.025, 0.0, 0.025]
+            [0.0, -0.025, -0.025],
+            [0.0, 0.025, -0.025],
+            [0.0, -0.025, 0.025],
+            [0.0, 0.025, 0.025],
         ])
 
         assert actual_positions.shape == (4, 3)
-        # Sort both arrays to ensure comparison is order-independent
-        sorted_actual = actual_positions[np.lexsort(actual_positions.T)]
-        sorted_expected = expected_positions[np.lexsort(expected_positions.T)]
-        np.testing.assert_allclose(sorted_actual, sorted_expected, atol=1e-7)
+        np.testing.assert_allclose(actual_positions, expected_positions, atol=1e-7)

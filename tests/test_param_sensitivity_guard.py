@@ -98,8 +98,6 @@ OTA_CASES = [
      dict(rx_antenna=_antenna(element_pattern='TR38.901')), {}),
     ('tx_antenna.bearing_deg', {}, dict(tx_antenna=_antenna(bearing_deg=30.0)), {}),
     ('rx_antenna.bearing_deg', {}, dict(rx_antenna=_antenna(bearing_deg=30.0)), {}),
-    ('tx_antenna.downtilt_deg', {}, dict(tx_antenna=_antenna(downtilt_deg=10.0)), {}),
-    ('rx_antenna.downtilt_deg', {}, dict(rx_antenna=_antenna(downtilt_deg=10.0)), {}),
     ('run.probe_phase_jitter', {}, {}, dict(jitter=True)),
     ('tx_antenna.array_type_URA', {},
      dict(tx_antenna=_antenna(array_type='URA', num_rows=2, num_cols=2)), {}),
@@ -111,6 +109,13 @@ OTA_CASES = [
 # 需要非默认基线的成对比较 (Codex PR#29 P2: 字段只在特定配置下生效 —
 # spacing_v 要 URA, polarization 要双极化 chamber, slant 要 TR38.901 方向图)
 PAIR_CASES = [
+    # 下倾角绕局部 y 轴，单行各向同性线阵正好位于转轴上。两边都用相同面阵。
+    ('tx_antenna.downtilt_deg',
+     (dict(), dict(tx_antenna=_antenna(array_type='URA', num_rows=2, downtilt_deg=0.0))),
+     (dict(), dict(tx_antenna=_antenna(array_type='URA', num_rows=2, downtilt_deg=10.0)))),
+    ('rx_antenna.downtilt_deg',
+     (dict(), dict(rx_antenna=_antenna(array_type='URA', num_rows=2, downtilt_deg=0.0))),
+     (dict(), dict(rx_antenna=_antenna(array_type='URA', num_rows=2, downtilt_deg=10.0)))),
     # c_ds_ns 只在 split_subclusters=True 下生效, 两侧都开 split 才能
     # 隔离该字段 (Codex PR#29 P2 r2: 混入 split 翻转会掩盖 c_ds_ns 失效)
     ('channel.c_ds_ns',

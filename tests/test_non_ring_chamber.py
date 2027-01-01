@@ -273,15 +273,8 @@ class TestE2ENonRingRun(unittest.TestCase):
         self.assertFalse(np.any(np.isnan(A)))
         self.assertFalse(np.any(np.isinf(A)))
 
-    def test_ring_e2e_unchanged_vs_pre_p2_7(self):
-        """Ring layout end-to-end matches pre-P2-7 ray output bit-identically.
-
-        Uses existing golden_mimo_ota_ray_results.npz baseline via the existing
-        TestRayRegression-style approach (same config, same seed, same A).
-        """
-        # Reuse the golden file generation config from create_golden_files.py
-        # to confirm ring path is bit-identical post-P2-7.
-        import glob
+    def test_ring_e2e_reproduces_pre_p2_7_at_original_physical_positions(self):
+        """旧基准的各向同性线阵沿 +x。新基准中本例用 -90° 重现旧布局。"""
         golden_path = os.path.join(
             os.path.dirname(__file__), 'golden_mimo_ota_ray_results.npz',
         )
@@ -295,8 +288,8 @@ class TestE2ENonRingRun(unittest.TestCase):
         channel = TargetChannelConfig(
             model_name='UMi-StreetCanyon', cluster_model_name='CDL-A',
             center_frequency_hz=3.5e9,
-            tx_antenna=AntennaArrayConfig(num_cols=4, array_type='ULA'),
-            rx_antenna=AntennaArrayConfig(num_cols=2, array_type='ULA'),
+            tx_antenna=AntennaArrayConfig(num_cols=4, array_type='ULA', bearing_deg=-90),
+            rx_antenna=AntennaArrayConfig(num_cols=2, array_type='ULA', bearing_deg=-90),
             random_seed=42,
         )
         np.random.seed(42)
@@ -305,7 +298,7 @@ class TestE2ENonRingRun(unittest.TestCase):
             result = MIMO_OTA_Simulator().run(chamber, channel, synthesis_method='ray')
         np.testing.assert_allclose(
             result['transmit_mapping_matrix_A'], golden_A, rtol=1e-6, atol=1e-6,
-            err_msg="Ring path regression: P2-7 changed ring-mode output",
+            err_msg="环阵未复现旧版沿 +x 排列的线阵结果",
         )
 
 

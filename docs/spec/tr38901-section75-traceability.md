@@ -9,7 +9,7 @@
 
 | Step | 内容 | 状态 | 说明 / 遗留 |
 |---|---|---|---|
-| 1 | 环境设定(网络布局、天线参数) | 🟡 部分 | 单 BS / 单 UE;ULA/URA;LCS↔GCS 朝向(bearing/downtilt/slant)✅;坐标系约定 issue #13(channel model ULA 沿 +y vs OTA 沿 x)未决 |
+| 1 | 环境设定(网络布局、天线参数) | 🟡 部分 | 仅支持单 BS 和单 UE。ULA、URA 支持方位、下倾和斜转。P2-212（#13）已[统一局部阵列坐标](../api/mimo_ota_simulator.md#阵列坐标与历史结果)，列沿 +y、行沿 +z。目标信道以首阵元为原点，暗室以阵列中心为原点。 |
 | 2 | LOS/NLOS 概率 | ✅ | per-scenario 概率公式硬编码于 `*_models.py`(authoritative;JSON 的 los_probability 块因不可 safe_eval 已删,PR #30) |
 | 3 | Pathloss | ✅ | JSON formula 经 safe_eval;SF 从 `sigma_log10_SF` 采样 |
 | 4 | LSP 生成 | ✅ | 互相关 Cholesky(双向 key,PR #16);**遗留**:ZSD 在 6 维相关之外独立采样(无 ZSD 互相关);无 §7.6.3 空间一致性 |

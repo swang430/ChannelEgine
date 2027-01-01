@@ -733,7 +733,7 @@ class TestRayRegression(unittest.TestCase):
     """
 
     def test_ray_regression_against_golden(self):
-        golden_path = os.path.join(os.path.dirname(__file__), 'golden_mimo_ota_ray_results.npz')
+        golden_path = os.path.join(os.path.dirname(__file__), 'golden_mimo_ota_ray_y_results.npz')
         self.assertTrue(os.path.exists(golden_path), f"Golden file missing: {golden_path}")
         golden_A = np.load(golden_path)['golden_A']
 
@@ -748,10 +748,8 @@ class TestRayRegression(unittest.TestCase):
             rx_antenna=AntennaArrayConfig(num_cols=2, array_type='ULA'),
             random_seed=42,
         )
-        # Explicit global seed: the 3GPP path does NOT propagate channel_config.random_seed
-        # to the OTA synthesis stage (only WiFi _run_wifi() does). ray mode draws
-        # np.random.uniform per ray, so without this seed the run isn't reproducible.
-        # Golden file was generated with the same seed (see create_golden_file.py).
+        # P2-212 基准先在 3571ad1 上用独立的 +y 坐标生成，再与旧版仅将
+        # 居中线阵旋转 90° 的结果核对。配置、种子及容差均保持不变。
         np.random.seed(42)
         with warnings.catch_warnings():
             warnings.simplefilter('ignore')

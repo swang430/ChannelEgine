@@ -3,7 +3,7 @@ import numpy as np
 def get_antenna_positions(array_type: str, num_rows: int, num_cols: int,
                           spacing_h_m: float, spacing_v_m: float,
                           bearing_deg: float = 0.0, downtilt_deg: float = 0.0,
-                          slant_deg: float = 0.0) -> np.ndarray:
+                          slant_deg: float = 0.0, *, centered: bool = False) -> np.ndarray:
     """
     Calculates the 3D positions of antenna elements in an array.
     The array is defined in the y-z plane (local coordinate system, LCS) and then
@@ -20,6 +20,8 @@ def get_antenna_positions(array_type: str, num_rows: int, num_cols: int,
         bearing_deg: Array bearing angle alpha (azimuth) in degrees.
         downtilt_deg: Array downtilt angle beta (elevation) in degrees.
         slant_deg: Array slant angle gamma (rotation about boresight) in degrees.
+        centered: 暗室使用阵列中心作为原点，默认仍以首阵元为原点。
+            两种布局均在局部坐标中沿 +y 排列各列，沿 +z 排列各行，阵面朝 +x。
 
     Returns:
         A numpy array of shape (num_antennas, 3) with the 3D coordinates.
@@ -35,6 +37,9 @@ def get_antenna_positions(array_type: str, num_rows: int, num_cols: int,
             positions.append(pos)
 
     positions = np.array(positions)
+    if centered and positions.size:
+        # 均匀线阵或面阵的首末阵元互为对角，居中只改变参考点。
+        positions -= (positions[0] + positions[-1]) / 2
     return apply_orientation(positions, bearing_deg, downtilt_deg, slant_deg)
 
 
