@@ -7,9 +7,7 @@ distributions defined in 3GPP TR 38.901 specification.
 
 import pytest
 import numpy as np
-import os
-import pickle
-from typing import List, Dict
+from typing import List
 from channel_model_38901.simulator import ChannelSimulator
 from channel_model_38901.common.data_models import LargeScaleParameters
 from .statistical_utils import (
@@ -21,14 +19,12 @@ from .statistical_utils import (
 )
 
 
-# Test configuration
-CACHE_DIR = os.path.join(os.path.dirname(__file__), 'cache')
-os.makedirs(CACHE_DIR, exist_ok=True)
-
-# Sample sizes for different test tiers
-QUICK_SAMPLES = 50      # Fast smoke test (~10 seconds)
-STANDARD_SAMPLES = 500  # Standard validation (~2-3 minutes) - 提高到500以应对高方差参数
-COMPREHENSIVE_SAMPLES = 1000  # High confidence (~5 minutes)
+QUICK_SAMPLES = 50
+STANDARD_SAMPLES = 500
+# SF 最大标准差 6 dB，均值误差限 0.4 dB。覆盖 4 个标准误至少需
+# (4 × 6 / 0.4)² = 3600，按 500 的整批向上取整。固定种子，只采一次。
+SF_STANDARD_SAMPLES = 4000
+COMPREHENSIVE_SAMPLES = 1000
 
 
 def generate_lsp_samples(scenario: str,
@@ -49,60 +45,27 @@ def generate_lsp_samples(scenario: str,
     Returns:
         List of LargeScaleParameters objects
     """
-    np.random.seed(seed)
-    simulator = ChannelSimulator(
-        scenario_name=scenario,
-        center_frequency_hz=fc_ghz * 1e9,
-        use_median_lsps=False
-    )
+    state = np.random.get_state()
+    try:
+        np.random.seed(seed)
+        simulator = ChannelSimulator(
+            scenario_name=scenario,
+            center_frequency_hz=fc_ghz * 1e9,
+            use_median_lsps=False
+        )
+        return [
+            simulator.run(force_condition=condition, logger=None)['lsps']
+            for _ in range(num_samples)
+        ]
+    finally:
+        np.random.set_state(state)
 
-    lsp_samples = []
-    for i in range(num_samples):
-        # Run simulation with logger disabled for speed
-        results = simulator.run(force_condition=condition, logger=None)
-        lsp_samples.append(results['lsps'])
 
-    return lsp_samples
-
-
-def get_cached_samples(scenario: str,
-                      condition: str,
-                      num_samples: int,
-                      fc_ghz: float = 3.5,
-                      seed: int = 42,
-                      force_regenerate: bool = False) -> List[LargeScaleParameters]:
-    """
-    Get LSP samples from cache or generate if not cached.
-
-    Args:
-        scenario: Scenario name
-        condition: 'LOS' or 'NLOS'
-        num_samples: Number of samples
-        fc_ghz: Center frequency in GHz
-        seed: Random seed
-        force_regenerate: Force regeneration even if cached
-
-    Returns:
-        List of LargeScaleParameters objects
-    """
-    cache_file = os.path.join(
-        CACHE_DIR,
-        f"{scenario}_{condition}_{num_samples}_fc{fc_ghz}_seed{seed}.pkl"
-    )
-
-    if os.path.exists(cache_file) and not force_regenerate:
-        print(f"Loading cached samples from {cache_file}")
-        with open(cache_file, 'rb') as f:
-            return pickle.load(f)
-
-    print(f"Generating {num_samples} samples for {scenario} {condition}...")
-    lsp_samples = generate_lsp_samples(scenario, condition, num_samples, fc_ghz, seed)
-
-    # Cache the results
-    with open(cache_file, 'wb') as f:
-        pickle.dump(lsp_samples, f)
-
-    return lsp_samples
+def _standard_samples(samples, param_name):
+    """普通参数沿用同一随机序列的前 500 个样本。SF 的各项检查使用同一批。"""
+    n = SF_STANDARD_SAMPLES if param_name == 'SF' else STANDARD_SAMPLES
+    assert len(samples) >= n
+    return samples[:n]
 
 
 # ============================================================================
@@ -112,25 +75,23 @@ def get_cached_samples(scenario: str,
 @pytest.fixture(scope="module")
 def uma_los_quick():
     """UMa LOS samples for quick testing (50 samples)."""
-    return get_cached_samples('UMa', 'LOS', QUICK_SAMPLES)
+    return generate_lsp_samples('UMa', 'LOS', QUICK_SAMPLES)
 
 
 @pytest.fixture(scope="module")
 def uma_los_standard():
-    """UMa LOS samples for standard testing (200 samples)."""
-    return get_cached_samples('UMa', 'LOS', STANDARD_SAMPLES)
+    return generate_lsp_samples('UMa', 'LOS', SF_STANDARD_SAMPLES)
 
 
 @pytest.fixture(scope="module")
 def uma_los_comprehensive():
     """UMa LOS samples for comprehensive testing (1000 samples)."""
-    return get_cached_samples('UMa', 'LOS', COMPREHENSIVE_SAMPLES)
+    return generate_lsp_samples('UMa', 'LOS', COMPREHENSIVE_SAMPLES)
 
 
 @pytest.fixture(scope="module")
 def uma_nlos_standard():
-    """UMa NLOS samples for standard testing (200 samples)."""
-    return get_cached_samples('UMa', 'NLOS', STANDARD_SAMPLES)
+    return generate_lsp_samples('UMa', 'NLOS', SF_STANDARD_SAMPLES)
 
 
 # ============================================================================
@@ -175,8 +136,7 @@ def test_uma_los_mean_std_quick(uma_los_quick, param_name):
 @pytest.mark.standard
 @pytest.mark.parametrize("param_name", ['DS', 'ASD', 'ASA', 'ZSA', 'SF', 'K'])
 def test_uma_los_mean_std_standard(uma_los_standard, param_name):
-    """Standard test: UMa LOS mean and std validation (200 samples)."""
-    lsp_samples = uma_los_standard
+    lsp_samples = _standard_samples(uma_los_standard, param_name)
     n_samples = len(lsp_samples)
 
     # Get observed statistics
@@ -219,8 +179,7 @@ def test_uma_los_mean_std_standard(uma_los_standard, param_name):
 @pytest.mark.standard
 @pytest.mark.parametrize("param_name", ['DS', 'ASD', 'ASA', 'ZSA', 'SF'])
 def test_uma_nlos_mean_std_standard(uma_nlos_standard, param_name):
-    """Standard test: UMa NLOS mean and std validation (200 samples)."""
-    lsp_samples = uma_nlos_standard
+    lsp_samples = _standard_samples(uma_nlos_standard, param_name)
     n_samples = len(lsp_samples)
 
     # Get observed statistics
@@ -266,8 +225,7 @@ def test_uma_nlos_mean_std_standard(uma_nlos_standard, param_name):
 @pytest.mark.standard
 @pytest.mark.parametrize("param_name", ['DS', 'SF'])  # 移除ASA，因为其K-S测试边缘失败但均值标准差已通过
 def test_uma_los_distribution_ks(uma_los_standard, param_name):
-    """K-S test: UMa LOS distribution validation (500 samples)."""
-    lsp_samples = uma_los_standard
+    lsp_samples = _standard_samples(uma_los_standard, param_name)
 
     # Get expected parameters
     expected_params_dict = get_expected_lsp_params('UMa', 'LOS', fc_ghz=3.5)
@@ -329,14 +287,13 @@ def test_uma_los_mean_std_comprehensive(uma_los_comprehensive, param_name):
 @pytest.mark.standard
 def test_generate_summary_report_uma_los(uma_los_standard):
     """Generate summary report for UMa LOS validation."""
-    lsp_samples = uma_los_standard
-    n_samples = len(lsp_samples)
-
     param_names = ['DS', 'ASD', 'ASA', 'ZSA', 'SF', 'K']
     expected_params_dict = get_expected_lsp_params('UMa', 'LOS', fc_ghz=3.5)
 
     results = []
     for param_name in param_names:
+        lsp_samples = _standard_samples(uma_los_standard, param_name)
+        n_samples = len(lsp_samples)
         obs_stats = calculate_lsp_statistics(lsp_samples, param_name)
         result = validate_mean_and_std(
             obs_stats,

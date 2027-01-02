@@ -12,7 +12,7 @@
 | 1 | 环境设定(网络布局、天线参数) | 🟡 部分 | 仅支持单 BS 和单 UE。ULA、URA 支持方位、下倾和斜转。P2-212（#13）已[统一局部阵列坐标](../api/mimo_ota_simulator.md#阵列坐标与历史结果)，列沿 +y、行沿 +z。目标信道以首阵元为原点，暗室以阵列中心为原点。 |
 | 2 | LOS/NLOS 概率 | ✅ | per-scenario 概率公式硬编码于 `*_models.py`(authoritative;JSON 的 los_probability 块因不可 safe_eval 已删,PR #30) |
 | 3 | Pathloss | ✅ | JSON formula 经 safe_eval;SF 从 `sigma_log10_SF` 采样 |
-| 4 | LSP 生成 | ✅ | 互相关 Cholesky(双向 key,PR #16);**遗留**:ZSD 在 6 维相关之外独立采样(无 ZSD 互相关);无 §7.6.3 空间一致性 |
+| 4 | LSP 生成 | ✅ | 互相关 Cholesky(双向 key,PR #16)。UMa 按表 7.5-6 校正联合采样的相关系数并将 SF 转为附加损耗，见[抽样与功率核对](../../tests/README_STATISTICAL_VALIDATION.md#大尺度参数与接收功率)。**遗留**:ZSD 在 6 维相关之外独立采样(无 ZSD 互相关);无 §7.6.3 空间一致性 |
 | 5 | 簇延迟 | ✅ | 指数采样 + 排序;LOS 时 ÷D(K)(PR #26,系数待 spec 核验);**遗留**:r_τ LOS/NLOS 分列机制已支持、数值待 V19.2.0 参数升级 |
 | 6 | 簇功率 | ✅ | ζ per-scenario(`per_cluster_shadowing_std_db`,PR #26;SMa/InF/InH LOS 值经 Codex 对表修正);-25 dB 弱簇删除 ✅(判据为扩散功率;镜面分量由引擎独立合成,见 step 11);K 调整功率仅用于 step 7 角度归一化 |
 | 7 | 簇角度 | ✅ | C_φ/C_θ 表 + LOS K 修正 + 几何 LOS 中心化 + LOS 首簇对齐 + 室内 NLOS ZOA 90° 中心(PR #25);**遗留**:NLOS μ_offset,ZOD 参数文件缺字段取 0(随 V19.2.0 补) |
