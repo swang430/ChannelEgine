@@ -163,7 +163,8 @@ class UMa_Fading(ABC_FadingModel):
             departure_azimuth_spread_deg=10**lsp_dict['ASD'],
             arrival_azimuth_spread_deg=10**lsp_dict['ASA'],
             arrival_zenith_spread_deg=10**lsp_dict['ZSA'],
-            shadow_fade_db=lsp_dict['SF'],
+            # 表 7.5-6 注 2 的正 SF 增加接收功率。引擎输出的是要加到路径损耗上的量。
+            shadow_fade_db=0.0 - lsp_dict['SF'],
             k_factor_linear=10**(lsp_dict['K']/10) if 'K' in lsp_dict else 0.0,
             # ZSD在标准中处理方式不同，通常由ZSA导出
             departure_zenith_spread_deg=10**(zsd_log10 if zsd_log10 is not None else lsp_dict['ZSA'])

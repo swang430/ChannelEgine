@@ -136,3 +136,70 @@ class TestEndToEndCorrelation:
         # N=2000, rho=0.8 时经验相关系数标准差约 0.008, abs=0.06 极宽松;
         # 历史 bug 下 rho≈0 (仅经 SF 间接弱相关), 必然失败
         assert rho == pytest.approx(expected, abs=0.06)
+
+
+# TR 38.901 V19.0.0 表 7.5-6 第 1 部分，按 FULL_ORDER 逐行列出下三角。
+# SF 取扣除路径损耗后接收功率的增量。这里只验证 UMa 已联合生成的维度。
+_UMA_PAIRS = {
+    'LOS': (
+        [0.4],
+        [0.8, 0],
+        [0, 0, 0.4],
+        [-0.4, -0.5, -0.5, -0.8],
+        [-0.4, 0, -0.2, 0, 0],
+    ),
+    'NLOS': (
+        [0.4],
+        [0.6, 0.4],
+        [0, -0.1, 0],
+        [-0.4, -0.6, 0, -0.4],
+    ),
+}
+
+
+@pytest.mark.standard
+@pytest.mark.parametrize('condition', ['LOS', 'NLOS'])
+def test_uma_reference_matrix(condition):
+    """防止参数抄错后由特征值修正悄悄改变阴影衰落方差。"""
+    params = SCENARIOS['UMa']['lsp_parameters_' + condition.lower()]
+    rows = _UMA_PAIRS[condition]
+    order = FULL_ORDER[:len(rows) + 1]
+    matrix = build_lsp_correlation_matrix(order, params['correlations'])
+    for i, row in enumerate(rows, start=1):
+        np.testing.assert_array_equal(matrix[i, :i], row)
+    np.linalg.cholesky(matrix)
+
+
+@pytest.mark.standard
+@pytest.mark.parametrize('condition', ['LOS', 'NLOS'])
+def test_uma_received_power_correlation(condition):
+    """从实际信道增益恢复标准中的 SF，避免只检验参数文件与自身是否相同。"""
+    from channel_model_38901.simulator import ChannelSimulator
+
+    state = np.random.get_state()
+    samples = []
+    try:
+        np.random.seed(42)
+        sim = ChannelSimulator('UMa', 3.5e9)
+        for _ in range(2000):
+            result = sim.run(force_condition=condition, logger=None)
+            lsp = result['lsps']
+            # 扣除同一次实现的小尺度衰落和路径损耗。
+            gain = 20 * np.log10(
+                np.linalg.norm(result['channel_matrix'])
+                / np.linalg.norm(result['channel_matrix_normalized'])
+            ) + result['pathloss_db']
+            assert abs(gain + lsp.shadow_fade_db) < 1e-9
+            values = [np.log10(lsp.delay_spread_s), np.log10(lsp.departure_azimuth_spread_deg),
+                      np.log10(lsp.arrival_azimuth_spread_deg), np.log10(lsp.arrival_zenith_spread_deg),
+                      gain]
+            if condition == 'LOS':
+                values.append(np.log10(lsp.k_factor_linear))
+            samples.append(values)
+    finally:
+        np.random.set_state(state)
+
+    correlations = np.corrcoef(samples, rowvar=False)
+    # 2,000 次独立实现时，零相关附近标准误约 0.022，保留超过 4 个标准误。
+    for i, row in enumerate(_UMA_PAIRS[condition], start=1):
+        np.testing.assert_allclose(correlations[i, :i], row, atol=0.10, rtol=0)

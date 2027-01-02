@@ -29,7 +29,7 @@
 | `arrival_azimuth_spread_deg` | float | 度 (°) | 到达方位角扩展 (ASA) |
 | `departure_zenith_spread_deg` | float | 度 (°) | 离开天顶角扩展 (ZSD) |
 | `arrival_zenith_spread_deg` | float | 度 (°) | 到达天顶角扩展 (ZSA) |
-| `shadow_fade_db` | float | dB | 阴影衰落值 |
+| `shadow_fade_db` | float | dB | 加到路径损耗上的附加损耗。UMa 中等于表 7.5-6 所定义的接收功率增量 SF 的相反数 |
 | `k_factor_linear` | float | - | 莱斯因子 (线性值)，仅在 LOS 场景下有效 |
 
 ### 2. `clusters` (多径簇列表)
